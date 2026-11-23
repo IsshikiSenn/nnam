@@ -14,10 +14,10 @@ nnam 是独立的第三方工具，与网易云音乐无关联。请尊重音乐
 
 ## 快速开始
 
-在 macOS Apple Silicon 上从源码运行需要 Asuka 0.2.11 和 Xcode 命令行工具。可用 `xcode-select --install` 安装命令行工具。下载或克隆仓库后，在项目根目录运行以下命令。
+在 macOS Apple Silicon 上从源码运行需要 Asuka 0.2.12 和 Xcode 命令行工具。可用 `xcode-select --install` 安装命令行工具。下载或克隆仓库后，在项目根目录运行以下命令。
 
 ```sh
-curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.2.11 sh
+curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.2.12 sh
 asuka dev
 ```
 

@@ -16,12 +16,12 @@ fn aes128EcbDecrypt(key: bytes, ciphertext: bytes) throws -> bytes {
   let buffer = nnam_aes128_ecb_decrypt(key, ciphertext) else {
     throw Error("AES-128-ECB 无法解密此数据段")
   }
-  var output: [int] = []
+  var output: [u8] = []
   for blockIndex in 0..<(ciphertext.count() / 16) {
-    let block = nnam_aes128_ecb_block(buffer, blockIndex * 16)
+    let block = nnam_aes128_ecb_block(buffer, u64(blockIndex * 16))
     for word in [block.first, block.second, block.third, block.fourth] {
       for byteIndex in 0..<4 {
-        output.push((word >> (8 * byteIndex)) & 0xff)
+        output.push(u8(truncating: word >> (8 * byteIndex)))
       }
     }
   }

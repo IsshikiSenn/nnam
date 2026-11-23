@@ -64,7 +64,7 @@ enum BinaryInput {
       .file(handle, _) => {
         let value = nnam_input_byte(handle, position)
         if value < 0 { throw Error("读取 NCM 文件失败，文件可能已被修改或截断") }
-        return value
+        return int(value)
       }
     }
   }
