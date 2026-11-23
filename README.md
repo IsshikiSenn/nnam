@@ -1,5 +1,7 @@
 # nnam
 
+<img src="assets/nnam-logo.svg" alt="NNAM — not NCM anymore!" width="480">
+
 English · [简体中文](README.zh.md)
 
 nnam is a desktop tool for exporting NetEase Cloud Music NCM files, built with [Asuka](https://github.com/egoist/asuka). It decrypts `.ncm` files locally and exports their original FLAC or MP3 audio without re-encoding.

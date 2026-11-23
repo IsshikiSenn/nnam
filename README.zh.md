@@ -1,5 +1,7 @@
 # nnam
 
+<img src="assets/nnam-logo.svg" alt="NNAM — not NCM anymore!" width="480">
+
 [English](README.md) · 简体中文
 
 用 [Asuka](https://asuka.egoist.dev/zh/docs.md) 编写的网易云音乐 NCM 桌面导出工具。nnam 在本地解密 `.ncm` 文件，保留其中的 FLAC 或 MP3 压缩音频帧，无需重新编码。
