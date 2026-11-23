@@ -1,3 +1,5 @@
+import std/encoding
+
 struct FlacBlock {
   kind: int
   offset: int
@@ -79,11 +81,15 @@ fn updateFlacComments(original: bytes, tags: [string: string]) throws -> bytes {
     comments.push("{key}={value}".bytes())
   }
 
-  var result = little32(vendor.count()).concat(vendor).concat(little32(comments.count()))
+  var writer = encoding.Writer(endian: .little)
+  writer.u32(u32(vendor.count()))
+  writer.bytes(vendor)
+  writer.u32(u32(comments.count()))
   for comment in comments {
-    result = result.concat(little32(comment.count())).concat(comment)
+    writer.u32(u32(comment.count()))
+    writer.bytes(comment)
   }
-  return result
+  return writer.data()
 }
 
 fn flacPicturePrefix(cover: NcmCover) -> bytes {
