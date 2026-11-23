@@ -1,3 +1,5 @@
+import std/encoding
+
 let mp3Fields = ["TIT2": "TITLE", "TPE1": "ARTIST", "TALB": "ALBUM"]
 
 struct Id3Frame {
@@ -170,38 +172,5 @@ fn synchsafe(size: int) -> bytes {
 
 fn id3Utf16(text: string) -> bytes {
   // ID3v2.3 uses UTF-16 with a BOM for Unicode text.
-  let input = text.bytes()
-  var result = [1, 0xff, 0xfe]
-  var offset = 0
-  while offset < input.count() {
-    let first = input[offset]
-    var value = first
-    var extra = 0
-    if first >= 0xf0 {
-      extra = 3
-      value = first & 0x07
-    } else if first >= 0xe0 {
-      extra = 2
-      value = first & 0x0f
-    } else if first >= 0xc0 {
-      extra = 1
-      value = first & 0x1f
-    }
-    for index in 0..<extra {
-      value = (value << 6) | (input[offset + index + 1] & 0x3f)
-    }
-    offset += 1 + extra
-    if value >= 0x10000 {
-      let high = 0xd800 | ((value - 0x10000) >> 10)
-      let low = 0xdc00 | ((value - 0x10000) & 0x3ff)
-      result.push(high & 0xff)
-      result.push(high >> 8)
-      result.push(low & 0xff)
-      result.push(low >> 8)
-    } else {
-      result.push(value & 0xff)
-      result.push(value >> 8)
-    }
-  }
-  return bytes(result)
+  return bytes([1]).concat(encoding.utf16Encode(text, endian: .little, bom: true))
 }
