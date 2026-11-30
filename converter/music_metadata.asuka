@@ -17,7 +17,7 @@ pub struct NcmMetadata {
 struct NcmTextFields {
   musicName: string?
   album: string?
-  artist: json.Value
+  artist: json.Value?
 }
 
 struct NcmCover {
@@ -28,7 +28,7 @@ struct NcmCover {
 
 fn parseMusicMetadata(text: string) throws -> NcmMetadata {
   let fields: NcmTextFields = try json.decode(text)
-  let artists = (fields.artist.asArray() ?? []).compactMap(entry => {
+  let artists = (fields.artist?.asArray() ?? []).compactMap(entry => {
     let name = entry.at(0)?.asString()
     return if name == "" { none } else { name }
   })

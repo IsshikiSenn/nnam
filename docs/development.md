@@ -9,7 +9,7 @@
 | 改动 | 测试覆盖 |
 | --- | --- |
 | NCM 解析和解密 | [`ncm_test.asuka`](../converter/ncm_test.asuka) 覆盖 AES、填充、段截断和任意切分时的密钥流对齐。[`audio_source_test.asuka`](../converter/audio_source_test.asuka) 用独立固定密文覆盖非零起点、密钥流回绕、跨分块、短尾和越界复制。 |
-| 音频校验和标签 | [`audio_validation_test.asuka`](../converter/audio_validation_test.asuka) 覆盖音频边界与截断，并通过 worker 检查 MP3 标签处置和警告、FLAC 注释与图片迁移，以及压缩帧的字节一致性。另由 [`music_metadata_test.asuka`](../converter/music_metadata_test.asuka) 覆盖歌手字段和 ID3v2.3 文本编码。 |
+| 音频校验和标签 | [`audio_validation_test.asuka`](../converter/audio_validation_test.asuka) 覆盖音频边界与截断，并通过 worker 检查 MP3 标签处置和警告、FLAC 注释与图片迁移，以及压缩帧的字节一致性。另由 [`music_metadata_test.asuka`](../converter/music_metadata_test.asuka) 覆盖歌手字段、重复 `artist` 的末值为 `null` 时清空歌手列表，以及 ID3v2.3 文本编码。 |
 | 流式 I/O 和文件发布 | [`stream_io_test.asuka`](../converter/stream_io_test.asuka) 覆盖带 ID3 的 MP3 从非零音频偏移开始解密、连续完整块和末尾短块、带预留空间的跨窗口封面，以及源文件变化、目标发布失败和 FLAC 中途写入失败。失败回归检查已有导出文件和临时文件清理。 |
 | 批量调度 | [`batch_export_test.asuka`](../converter/batch_export_test.asuka) 用固定完成时刻覆盖并发升降、旧档收尾、失败样本和回退后的派发限制，并通过异步调度和真实 worker 分别覆盖进度、结果顺序、单项失败和重名发布。 |
 | 工作区流程 | [`app_test.asuka`](../app_test.asuka) 覆盖导入区的拖入提示、同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败、整批失败，以及系统打开无效文件后仍可访问成功批次的导出目录。 |
