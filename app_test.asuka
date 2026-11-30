@@ -4,6 +4,16 @@ import std/encoding
 import std/fs
 import ./converter.{NcmExportResult}
 
+test "The import prompt changes while a drag is over the workspace" {
+  let idle = mount(WorkspaceContent(WorkspaceFlow(), false), provide: WorkspaceTheme(dark: false))
+  idle.expect("拖入 NCM 文件")
+  idle.expectNo("松开以导入 NCM 文件")
+
+  let dragging = mount(WorkspaceContent(WorkspaceFlow(), true), provide: WorkspaceTheme(dark: false))
+  dragging.expect("松开以导入 NCM 文件")
+  dragging.expectNo("拖入 NCM 文件")
+}
+
 component BatchProgressFixture {
   state progress = BatchProgress(total: 3)
 

@@ -6,6 +6,8 @@ English · [简体中文](README.zh.md)
 
 nnam is a desktop tool for exporting NetEase Cloud Music NCM files, built with [Asuka](https://github.com/egoist/asuka). It decrypts `.ncm` files locally and exports their original FLAC or MP3 audio without re-encoding.
 
+<img src="assets/screenshots/import.png" alt="Light-mode nnam import screen showing the NCM drop area, file picker button, and batch export button" width="600">
+
 nnam is an independent third-party tool with no affiliation with NetEase Cloud Music. Please respect the copyright of music and cover art. Only process local files that you are legally permitted to decrypt and export, and follow applicable laws and terms of service. Copying, sharing, or distributing exported content requires authorization. You are responsible for confirming that you have the necessary permissions and for how you decrypt, export, and use the resulting files.
 
 ## Features
@@ -26,7 +28,12 @@ asuka dev
 ## Usage
 
 - **Single file.** Click **选择 NCM 文件…** (Open NCM File, ⌘O). Review the track details, then click **导出 FLAC…** or **导出 MP3…** (Export FLAC or MP3, ⌘S) and choose where to save the file. You can reveal the exported file in Finder.
+
+  <img src="assets/screenshots/track.png" alt="Example track details showing the title, artist, album, embedded cover status, and Export FLAC button" width="600">
+
 - **Batch export.** Click **批量导出…** (Batch Export, ⌘B) or drag in multiple `.ncm` files, then choose a destination folder. The progress panel shows the processed, successful, and failed counts, along with the files currently being processed. Failed files count toward the processed total, and exports with tag warnings count as successful. Results appear in selection order. If a filename is already taken, nnam tries suffixes such as ` (2)` and ` (3)`.
+
+  <img src="assets/screenshots/batch.png" alt="Dark-mode batch results showing a successful export, an export with a missing metadata warning, and a failed file" width="600">
 
 nnam supports FLAC and CBR or VBR MP3 with standard MPEG bitrates inside NCM files. It reports an error if it cannot identify the format or confirm the audio boundaries. If track metadata is missing or unreadable, nnam can still export valid audio and any available cover art. See [format validation and tag writing](docs/architecture.md#格式校验与标签写入) (Chinese).
 
@@ -44,6 +51,12 @@ macOS builds for Apple silicon are written to `dist/darwin-arm64/`. See the [dev
 ## Contributing
 
 Issues and pull requests are welcome. Bug reports should include your macOS and Asuka versions, steps to reproduce, and the full error message. Please only attach audio or cover art that you have permission to distribute. Before opening a pull request, run the relevant [regression tests](docs/development.md#回归测试) (Chinese).
+
+## Acknowledgments
+
+nnam’s native macOS interface, system file dialogs, and Finder drag and drop are built with [Asuka by egoist](https://github.com/egoist/asuka).
+
+The import screen and bottom action bar adapt the color palette and button styles from [Sunbeam, AstraFoundry’s design system](https://github.com/AstraFoundry/design).
 
 ## License
 

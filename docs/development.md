@@ -12,7 +12,7 @@
 | 音频校验和标签 | [`audio_validation_test.asuka`](../converter/audio_validation_test.asuka) 覆盖音频边界与截断，并通过 worker 检查 MP3 标签处置和警告、FLAC 注释与图片迁移，以及压缩帧的字节一致性。另由 [`music_metadata_test.asuka`](../converter/music_metadata_test.asuka) 覆盖歌手字段和 ID3v2.3 文本编码。 |
 | 流式 I/O 和文件发布 | [`stream_io_test.asuka`](../converter/stream_io_test.asuka) 覆盖带 ID3 的 MP3 从非零音频偏移开始解密、连续完整块和末尾短块、带预留空间的跨窗口封面，以及源文件变化、目标发布失败和 FLAC 中途写入失败。失败回归检查已有导出文件和临时文件清理。 |
 | 批量调度 | [`batch_export_test.asuka`](../converter/batch_export_test.asuka) 用固定完成时刻覆盖并发升降、旧档收尾、失败样本和回退后的派发限制，并通过异步调度和真实 worker 分别覆盖进度、结果顺序、单项失败和重名发布。 |
-| 工作区流程 | [`app_test.asuka`](../app_test.asuka) 覆盖同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败、整批失败，以及系统打开无效文件后仍可访问成功批次的导出目录。 |
+| 工作区流程 | [`app_test.asuka`](../app_test.asuka) 覆盖导入区的拖入提示、同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败、整批失败，以及系统打开无效文件后仍可访问成功批次的导出目录。 |
 
 在 macOS 上单独验证流式和批量导出时，可以按测试名称筛选。
 
@@ -23,7 +23,7 @@ asuka test -p mac --json --run 'Batch progress'
 asuka test -p mac --json --run 'Batch export UI'
 ```
 
-修改界面时，可用 `asuka dev -p mac` 检查原生控件。将窗口缩到 320 点宽，分别查看导入、曲目和批量结果，确认底部按钮换行后仍可操作，长文件名和反馈可滚动查看。使用 Tab 或文件菜单检查键盘操作，并在系统浅色、深色和减少动态效果设置下检查界面。
+修改界面时，可用 `asuka dev -p mac` 检查工作区。将窗口缩到 320 点宽，分别查看导入、曲目和批量结果，确认底部按钮换行后仍可操作，长文件名和反馈可滚动查看。用 Tab 检查底部按钮的焦点轮廓，用空格、回车和文件菜单验证操作，拖入 NCM 文件确认导入区高亮和提示。在系统浅色、深色和减少动态效果设置下分别检查工作区。
 
 ### 样本核对
 

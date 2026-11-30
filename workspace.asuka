@@ -1,32 +1,58 @@
+import std/base
 import std/fs
 import ./converter.{NcmBatchResult, NcmSummary}
 
+// Sunbeam's semantic and flat-material tokens, resolved for each appearance.
+store WorkspaceTheme(dark: bool) {
+  pub let background: Color = if dark { #090706 } else { #faf8f5 }
+  pub let foreground: Color = if dark { #faf8f5 } else { #14110f }
+  pub let card: Color = if dark { #221e1b } else { #ffffff }
+  pub let mutedForeground: Color = if dark { #c0b9af } else { #6c6660 }
+  pub let border: Color = if dark { #322d29 } else { #dfdad3 }
+  pub let secondary: Color = if dark { #38322e } else { #efece6 }
+  pub let primary: Color = #ffcc00
+  pub let primaryForeground: Color = #14110f
+  // Sunbeam mixes 88% primary with the foreground in OKLab on hover.
+  pub let primaryHover: Color = if dark { #ffd249 } else { #dfb316 }
+  pub let flatFace: Color = if dark { #ffffff12 } else { #14120e0d }
+  pub let flatFaceHover: Color = if dark { #ffffff1a } else { #14120e14 }
+  pub let flatFacePressed: Color = if dark { #ffffff21 } else { #14120e1c }
+  // Asuka draws the focus border inside the face, where it needs contrast.
+  pub let secondaryFocus: Color = if dark { #ffcc00 } else { #8a6700 }
+}
+
+style workspaceGround {
+  use theme: WorkspaceTheme
+  background: theme.background
+}
+
+let importCardMinHeight = 168.0
+let workspaceButtonHeight = 40.0
+let workspaceToolbarInset = 12.0
+let workspaceHairline = 1.0
+
 component WorkspaceContent(flow: WorkspaceFlow, dragOver: bool) {
   let activity = flow.activity()
+  let centerImport = flow.page == .importFiles && activity.isEmpty() && flow.feedback == none
+  let singleRowToolbarHeight = workspaceButtonHeight + 2 * workspaceToolbarInset + workspaceHairline
+  let importInset = (environment().height - singleRowToolbarHeight - importCardMinHeight) / 2
+  let topInset = if centerImport { min(max(importInset, 24.0), 64.0) } else { 24.0 }
 
   Scroll {
     grow: 1
     minHeight: 0
     Column {
-      padding: 24
+      padding: Edges(top: topInset, bottom: 24, start: 24, end: 24)
       gap: 16
 
-      if dragOver {
+      if dragOver && flow.page != .importFiles {
         Text("松开以导入 NCM 文件")
       }
 
       match flow.page {
         .importFiles => {
           if activity.isEmpty() {
-            Column {
-              gap: 8
-              Text("拖入 NCM 文件") {
-                font: .title
-                role: .header
-                label: "拖入 NCM 文件"
-              }
-              Text("可一次拖入多个文件，导出原始 FLAC 或 MP3 音频和可用的歌曲标签。")
-            }
+            WorkspaceImport(dragOver)
           }
         }
         .track(input) => TrackDetails(input)
@@ -64,69 +90,154 @@ component WorkspaceContent(flow: WorkspaceFlow, dragOver: bool) {
   }
 }
 
+component WorkspaceImport(dragOver: bool) {
+  use theme: WorkspaceTheme
+  let title = if dragOver { "松开以导入 NCM 文件" } else { "拖入 NCM 文件" }
+
+  Column {
+    minHeight: importCardMinHeight
+    padding: 24
+    gap: 12
+    align: .center
+    justify: .center
+    radius: 24
+    background: if dragOver { theme.secondary } else { theme.card }
+    border: 1
+    borderColor: if dragOver { theme.mutedForeground } else { theme.border }
+
+    Symbol("tray.and.arrow.down") {
+      color: theme.foreground
+      font: Font(size: 28)
+      a11yHidden: true
+    }
+    Column {
+      gap: 8
+      align: .center
+      maxWidth: 360
+      Text(title) {
+        color: theme.foreground
+        font: Font(size: 24).medium()
+        textAlign: .center
+        role: .header
+        label: title
+      }
+      Text("可一次导入多个文件，导出 FLAC 或 MP3，并保留可用的歌曲标签。") {
+        color: theme.mutedForeground
+        font: Font(size: 14)
+        textAlign: .center
+      }
+    }
+  }
+}
+
+component WorkspaceButton(title: string) {
+  prop primary = false
+  prop disabled = false
+  prop hint = ""
+  event press
+  use theme: WorkspaceTheme
+
+  base.Button {
+    height: workspaceButtonHeight
+    padding: [0, 18]
+    shrink: 0
+    align: .center
+    justify: .center
+    radius: 20
+    background: if primary { theme.primary } else { theme.flatFace }
+    border: 2
+    borderColor: .clear
+    label: title
+    tooltip: hint
+    disabled: disabled
+    hovered { background: if primary { theme.primaryHover } else { theme.flatFaceHover } }
+    pressed {
+      background: if primary { theme.primaryHover } else { theme.flatFacePressed }
+      transform: Transform(scale: if environment().reduceMotion { 1.0 } else { 0.97 })
+    }
+    focusVisible { borderColor: if primary { theme.primaryForeground } else { theme.secondaryFocus } }
+    disabled { background: theme.flatFace }
+    on press { emit press }
+
+    Text(title) {
+      color: if disabled { theme.mutedForeground } else if primary { theme.primaryForeground } else { theme.foreground }
+      font: Font(size: 14).medium()
+      lines: 1
+      a11yHidden: true
+    }
+  }
+}
+
 component WorkspaceActions(flow: WorkspaceFlow) {
   event choose
   event batch
   event save
   event reveal
   event back
+  use theme: WorkspaceTheme
 
   let busy = flow.isBusy()
   let track = flow.page.trackOnPage()
+  let format = track?.format.upper() ?? ""
   let returnLabel = flow.page.returnLabel()
   let destination = flow.destination()
 
-  Row {
-    padding: [12, 24]
-    gap: 8
-    wrap: true
-    justify: .spaceBetween
-
-    Row {
-      gap: 8
-      wrap: true
-      maxWidth: 100%
-      Button("选择 NCM 文件…") {
-        variant: if track == none && returnLabel == none { .filled } else { .bordered }
-        tooltip: if @platform == .macOS { "选择 NCM 文件（⌘O）" } else { "选择 NCM 文件" }
-        disabled: busy
-        on press { emit choose }
-      }
-      Button("批量导出…") {
-        variant: .bordered
-        tooltip: if @platform == .macOS { "批量导出（⌘B）" } else { "批量导出" }
-        disabled: busy
-        on press { emit batch }
-      }
+  Column {
+    View {
+      height: workspaceHairline
+      background: theme.border
     }
 
-    if track != none || returnLabel != none {
+    Row {
+      padding: [workspaceToolbarInset, 24]
+      gap: 8
+      wrap: true
+      justify: .spaceBetween
+
       Row {
         gap: 8
         wrap: true
         maxWidth: 100%
-        if let label = returnLabel {
-          Button(label) {
-            variant: .bordered
-            disabled: busy
-            on press { emit back }
-          }
+        WorkspaceButton("选择 NCM 文件…") {
+          primary: track == none && returnLabel == none
+          disabled: busy
+          hint: if @platform == .macOS { "选择 NCM 文件（⌘O）" } else { "选择 NCM 文件" }
+          on press { emit choose }
         }
-        if @platform == .macOS {
-          if let target = destination {
-            Button(target.buttonTitle()) {
-              variant: if returnLabel != none { .filled } else { .bordered }
+        WorkspaceButton("批量导出…") {
+          disabled: busy
+          hint: if @platform == .macOS { "批量导出（⌘B）" } else { "批量导出" }
+          on press { emit batch }
+        }
+      }
+
+      if track != none || returnLabel != none {
+        Row {
+          gap: 8
+          wrap: true
+          maxWidth: 100%
+          if let label = returnLabel {
+            WorkspaceButton(label) {
               disabled: busy
-              on press { emit reveal }
+              on press { emit back }
             }
           }
-        }
-        if let input = track {
-          Button("导出 {input.format.upper()}…") {
-            variant: .filled
-            tooltip: if @platform == .macOS { "导出 {input.format.upper()}（⌘S）" } else { "导出 {input.format.upper()}" }
-            disabled: flow.exportableTrack() == none
-            on press { emit save }
+          if @platform == .macOS {
+            if let target = destination {
+              WorkspaceButton(target.buttonTitle()) {
+                primary: returnLabel != none
+                disabled: busy
+                on press { emit reveal }
+              }
+            }
+          }
+          if track != none {
+            WorkspaceButton("导出 {format}…") {
+              primary: true
+              disabled: flow.exportableTrack() == none
+              hint: if @platform == .macOS { "导出 {format}（⌘S）" } else { "导出 {format}" }
+              on press { emit save }
+            }
           }
         }
       }
