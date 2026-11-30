@@ -168,15 +168,18 @@ int32_t nnam_input_byte(NnamInput *input, int64_t offset) {
 
 static void encode_base64(const uint8_t *data, size_t length, char *output) {
   static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  for (size_t i = 0; i < length; i += 3) {
-    size_t remaining = length - i;
-    uint32_t value = (uint32_t)data[i] << 16;
-    if (remaining > 1) value |= (uint32_t)data[i + 1] << 8;
-    if (remaining > 2) value |= data[i + 2];
-    *output++ = alphabet[value >> 18];
-    *output++ = alphabet[(value >> 12) & 63];
-    *output++ = remaining > 1 ? alphabet[(value >> 6) & 63] : '=';
-    *output++ = remaining > 2 ? alphabet[value & 63] : '=';
+  for (; length >= 3; length -= 3, data += 3) {
+    *output++ = alphabet[data[0] >> 2];
+    *output++ = alphabet[((data[0] & 3) << 4) | (data[1] >> 4)];
+    *output++ = alphabet[((data[1] & 15) << 2) | (data[2] >> 6)];
+    *output++ = alphabet[data[2] & 63];
+  }
+  if (length > 0) {
+    uint8_t second = length == 2 ? data[1] : 0;
+    *output++ = alphabet[data[0] >> 2];
+    *output++ = alphabet[((data[0] & 3) << 4) | (second >> 4)];
+    *output++ = length == 2 ? alphabet[(second & 15) << 2] : '=';
+    *output++ = '=';
   }
   *output = '\0';
 }

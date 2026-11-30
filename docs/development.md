@@ -45,6 +45,12 @@ asuka test --fuzz --fuzztime 10s converter
 asuka test --bench --json --run '64 KiB' converter
 ```
 
+### Asuka 0.2.14 批量读入对照
+
+在 Apple M5 Pro 的内置 SSD 上，用 6 个约 17.3 MiB 的合成 FLAC NCM 和 6 个约 11.4 MiB 的合成 MP3 NCM 做批量导出对照，每种格式使用同一源文件的副本。两组都由 0.2.14 编译，通过临时命令行入口调用 `exportNcmBatch`。每轮预热输入，写入新的目录，交替运行七轮，实际峰值并发均为 2。
+
+C 侧的 Base64 编码只为末尾不足三个字节的分组判断填充，整批耗时中位数从 0.256 秒降到 0.248 秒，约减少 3%。计时结束后逐个校验压缩音频，所有输出的 SHA-256 都与对应参考音频一致。预热轮和最后一轮还核对了歌名、专辑，并确认重复 `artist` 末值为 `null` 时歌手标签被清空。
+
 ### Asuka 0.2.12 性能对照
 
 以下微基准来自 Apple M5 Pro，使用 `asuka test --bench` 将测试编译为原生代码。耗时只涵盖内存中的解密或标签重写。
