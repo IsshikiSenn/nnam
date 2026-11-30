@@ -23,6 +23,8 @@ asuka test -p mac --json --run 'Batch progress'
 asuka test -p mac --json --run 'Batch export UI'
 ```
 
+在 macOS 运行 `asuka test --gui -p mac` 会启动原生应用，执行 [`flows/import.flow`](../flows/import.flow)，确认初始导入提示可见且文件选择和批量导出按钮可用。
+
 修改界面时，可用 `asuka dev -p mac` 检查工作区。将窗口缩到 320 点宽，分别查看导入、曲目和批量结果，确认底部按钮换行后仍可操作，长文件名和反馈可滚动查看。用 Tab 检查底部按钮的焦点轮廓，用空格、回车和文件菜单验证操作，拖入 NCM 文件确认导入区高亮和提示。在系统浅色、深色和减少动态效果设置下分别检查工作区。
 
 ### 样本核对
