@@ -19,65 +19,51 @@ component ConverterScreen {
     accessibility.announce(([feedback.message] + feedback.details).joined(separator: "。"))
   }
 
-  fn reportError(message: string, recovery: string = "") {
-    let feedback = flow.reportError(message, recovery: recovery)
-    announceFeedback(feedback)
+  async fn runOperation(recovery: string, perform: async fn() throws -> WorkspaceOperationResult) {
+    var finished = false
+    defer { if !finished { flow.finishOperation(.cancelled) } }
+    let result: WorkspaceOperationResult = try await perform() catch error {
+      .failed(message: error.message, recovery: recovery)
+    }
+    finished = true
+    if let feedback = flow.finishOperation(result) { announceFeedback(feedback) }
   }
 
-  async fn readInput(path: string) throws {
+  async fn readInput(path: string) throws -> WorkspaceOperationResult {
     flow.beginReading()
-    let input = try await converter.open(path)
-    flow.finishReading(input)
-    accessibility.announce("已读取 {input.name}，可导出为 {input.format.upper()}")
+    return .read(try await converter.open(path))
   }
 
   async fn chooseInput() {
-    if flow.isBusy() { return }
-    flow.beginChoosing()
-    defer { flow.endOperation() }
-    do {
+    if !flow.beginChoosing() { return }
+    await runOperation("请选择可读取的 NCM 文件后重试。", perform: () => {
       let paths = try await dialog.open(title: "选择 NCM 文件", filters: ncmFilters)
-      if let path = paths.first() {
-        try await readInput(path)
-      }
-    } catch error {
-      reportError(error.message, recovery: "请选择可读取的 NCM 文件后重试。")
-    }
+      let path = paths.first() else { return .cancelled }
+      return try await readInput(path)
+    })
   }
 
   async fn exportFile() {
-    let input = flow.exportableTrack() else { return }
-    flow.beginChoosing()
-    defer { flow.endOperation() }
-    do {
+    let input = flow.beginSaving() else { return }
+    await runOperation("请检查源文件仍可读取，并选择有写入权限且空间充足的保存位置。", perform: () => {
       let stem = input.name.trimSuffix(fs.ext(input.name))
       let name = "{stem}.{input.format}"
       let filters = [dialog.Filter(name: input.format.upper(), extensions: [input.format])]
-      if let path = try await dialog.save(name: name, title: "导出音频", filters: filters) {
+      do {
+        let path = try await dialog.save(name: name, title: "导出音频", filters: filters) else { return .cancelled }
         flow.beginExport()
-        let result = try await converter.exportAudio(path)
-        let feedback = flow.finishExport(result)
-        announceFeedback(feedback)
+        return .exported(try await converter.exportAudio(path))
+      } catch error: NcmError {
+        return .exportFailed(error)
       }
-    } catch error: NcmError {
-      let recovery = match error {
-        .sourceChanged => "请重新选择源 NCM 文件，等待曲目信息更新后再导出。"
-        .invalidExtension(expected) => "请重新导出，并将文件名改为以 .{expected} 结尾。"
-        .outputFailed(_) => "请更换文件名或选择可写且空间充足的保存位置。"
-      }
-      reportError(error.message(), recovery: recovery)
-    } catch error {
-      reportError(error.message, recovery: "请检查源文件仍可读取，并选择有写入权限且空间充足的保存位置。")
-    }
+    })
   }
 
-  async fn exportPaths(paths: [string]) throws {
-    let folder = try await dialog.chooseFolder(title: "选择批量导出目录") else { return }
+  async fn exportPaths(paths: [string]) throws -> WorkspaceOperationResult {
+    let folder = try await dialog.chooseFolder(title: "选择批量导出目录") else { return .cancelled }
     flow.beginBatch(total: paths.count())
     let results = await exportNcmBatch(paths, folder: folder, onProgress: event => { flow.updateBatch(event) })
-    if let summary = flow.finishBatch(results, folder: folder) {
-      announceFeedback(summary)
-    }
+    return .batch(items: results, folder: folder)
   }
 
   async fn showDestination() {
@@ -94,37 +80,24 @@ component ConverterScreen {
   }
 
   async fn chooseBatch() {
-    if flow.isBusy() { return }
-    flow.beginChoosing()
-    defer { flow.endOperation() }
-    do {
+    if !flow.beginChoosing() { return }
+    await runOperation("请重新选择要导出的 NCM 文件和导出目录。", perform: () => {
       let paths = try await dialog.open(title: "选择要批量导出的 NCM 文件", filters: ncmFilters, multiple: true)
-      if !paths.isEmpty() {
-        try await exportPaths(paths)
-      }
-    } catch error {
-      reportError(error.message, recovery: "请重新选择要导出的 NCM 文件和导出目录。")
-    }
+      if paths.isEmpty() { return .cancelled }
+      return try await exportPaths(paths)
+    })
   }
 
   async fn openPaths(paths: [string]) {
-    if flow.isBusy() { return }
-    if paths.isEmpty() || paths.any(path => fs.ext(path).lower() != ".ncm") {
-      reportError("请选择 .ncm 文件")
-      return
-    }
-    flow.beginChoosing()
-    defer { flow.endOperation() }
-    let single = paths.count() == 1
-    do {
-      if single {
-        try await readInput(paths[0])
-      } else {
-        try await exportPaths(paths)
+    let request = flow.beginOpening(paths) else { return }
+    match request {
+      .single(path) => {
+        await runOperation("请选择可读取的 NCM 文件后重试。", perform: () => try await readInput(path))
       }
-    } catch error {
-      let recovery = if single { "请选择可读取的 NCM 文件后重试。" } else { "请重新导入 NCM 文件并选择导出目录。" }
-      reportError(error.message, recovery: recovery)
+      .batch(inputs) => {
+        await runOperation("请重新导入 NCM 文件并选择导出目录。", perform: () => try await exportPaths(inputs))
+      }
+      .invalid(feedback) => { announceFeedback(feedback) }
     }
   }
 

@@ -2,7 +2,7 @@ import platform/dialog
 import platform/fs
 import platform/random
 import std/encoding
-import ./converter.{NcmExportResult}
+import ./converter.{NcmExportResult, NcmSummary}
 
 // NCM containing one 72-byte MPEG-2.5 frame and no tags or cover.
 let singleFrameNcmHex =
@@ -19,6 +19,50 @@ test "The import prompt changes while a drag is over the workspace" {
   let dragging = mount(WorkspaceContent(WorkspaceFlow(), true), provide: WorkspaceTheme(dark: false))
   dragging.expect("松开以导入 NCM 文件")
   dragging.expectNo("拖入 NCM 文件")
+}
+
+test "Workspace flow ignores new open requests while reading and accepts them afterward" {
+  var flow = WorkspaceFlow()
+  let .single(path) = flow.beginOpening(["first.ncm"]) else { throw Error("Expected a single-file open") }
+  expect(path == "first.ncm")
+  flow.beginReading()
+
+  expect(flow.isBusy())
+  expect(!flow.beginChoosing())
+  expect(flow.beginSaving() == none)
+  expect(flow.beginOpening(["second.ncm"]) == none)
+  expect(flow.beginOpening(["invalid.txt"]) == none)
+  expect(flow.feedback == none)
+
+  let first = NcmSummary(name: path, format: "mp3", byteCount: 72, metadata: none, metadataWarning: none, hasCover: false)
+  flow.finishOperation(.read(first))
+  expect(!flow.isBusy())
+  expect(flow.exportableTrack()?.name == "first.ncm")
+  let .single(next) = flow.beginOpening(["second.ncm"]) else { throw Error("Expected the next open to be accepted") }
+  expect(next == "second.ncm")
+}
+
+test "System open switches the selected track and leaves export available" {
+  let folder = fs.join([fs.tempDir(), "nnam-open-ui-{random.uuid()}"])
+  try fs.mkdirAll(folder)
+  defer { try? fs.removeAll(folder) }
+  let first = fs.join([folder, "first.ncm"])
+  let second = fs.join([folder, "second.ncm"])
+  let contents = try encoding.hexDecode(singleFrameNcmHex)
+  try fs.write(first, data: contents)
+  try fs.write(second, data: contents)
+
+  let app = mount(ConverterScreen())
+  app.openURL("file://{first}")
+  await app.idle()
+  app.expect("first.ncm")
+  expect(!app.disabled("导出 MP3…"))
+
+  app.openURL("file://{second}")
+  await app.idle()
+  app.expect("second.ncm")
+  app.expectNo("first.ncm")
+  expect(!app.disabled("导出 MP3…"))
 }
 
 component BatchProgressFixture {

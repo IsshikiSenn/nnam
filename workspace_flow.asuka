@@ -1,5 +1,5 @@
 import platform/fs
-import ./converter.{NcmBatchEvent, NcmBatchResult, NcmExportResult, NcmSummary}
+import ./converter.{NcmBatchEvent, NcmBatchResult, NcmError, NcmExportResult, NcmSummary}
 
 enum ExportDestination {
   file(string)
@@ -46,16 +46,31 @@ enum WorkspacePage {
   }
 }
 
-enum WorkspaceOperation {
+private enum WorkspaceOperation {
   choosing
   reading
   exporting
   exportingBatch
 }
 
+enum WorkspaceOpenRequest {
+  single(string)
+  batch([string])
+  invalid(ExportFeedback)
+}
+
+enum WorkspaceOperationResult {
+  read(NcmSummary)
+  exported(NcmExportResult)
+  batch(items: [NcmBatchResult], folder: string)
+  failed(message: string, recovery: string)
+  exportFailed(NcmError)
+  cancelled
+}
+
 struct WorkspaceFlow {
   page: WorkspacePage = .importFiles
-  operation: WorkspaceOperation? = none
+  private operation: WorkspaceOperation? = none
   feedback: ExportFeedback? = none
 
   fn isBusy() -> bool = operation != none
@@ -73,7 +88,26 @@ struct WorkspaceFlow {
     return feedback?.destination
   }
 
-  mut fn beginChoosing() { operation = .choosing }
+  mut fn beginChoosing() -> bool {
+    if isBusy() { return false }
+    operation = .choosing
+    return true
+  }
+
+  mut fn beginSaving() -> NcmSummary? {
+    let track = exportableTrack() else { return none }
+    operation = .choosing
+    return track
+  }
+
+  mut fn beginOpening(paths: [string]) -> WorkspaceOpenRequest? {
+    if isBusy() { return none }
+    if paths.isEmpty() || paths.any(path => fs.ext(path).lower() != ".ncm") {
+      return .invalid(failOperation("请选择 .ncm 文件", recovery: ""))
+    }
+    operation = .choosing
+    return if paths.count() == 1 { .single(paths[0]) } else { .batch(paths) }
+  }
 
   mut fn beginReading() {
     operation = .reading
@@ -81,21 +115,47 @@ struct WorkspaceFlow {
     feedback = none
   }
 
-  mut fn finishReading(input: NcmSummary) { page = .track(input) }
-
   mut fn beginExport() {
     operation = .exporting
     feedback = none
   }
 
-  mut fn finishExport(result: NcmExportResult) -> ExportFeedback {
+  mut fn finishOperation(result: WorkspaceOperationResult) -> ExportFeedback? {
+    operation = none
+    return match result {
+      .read(input) => {
+        page = .track(input)
+        ExportFeedback(message: "已读取 {input.name}，可导出为 {input.format.upper()}")
+      }
+      .exported(export) => finishExport(export)
+      .batch(items, folder) => finishBatch(items, folder: folder)
+      .failed(message, recovery) => failOperation(message, recovery: recovery)
+      .exportFailed(error) => failExport(error)
+      .cancelled => {
+        restoreTrackAfterBatch()
+        none
+      }
+    }
+  }
+
+  private mut fn finishExport(result: NcmExportResult) -> ExportFeedback {
     let report = ExportFeedback(message: "已导出 {fs.base(result.destination)}",
       details: result.warnings, destination: .file(result.destination))
     feedback = report
     return report
   }
 
-  mut fn reportError(message: string, recovery: string) -> ExportFeedback {
+  private mut fn failExport(error: NcmError) -> ExportFeedback {
+    let recovery = match error {
+      .sourceChanged => "请重新选择源 NCM 文件，等待曲目信息更新后再导出。"
+      .invalidExtension(expected) => "请重新导出，并将文件名改为以 .{expected} 结尾。"
+      .outputFailed(_) => "请更换文件名或选择可写且空间充足的保存位置。"
+    }
+    return failOperation(error.message(), recovery: recovery)
+  }
+
+  private mut fn failOperation(message: string, recovery: string) -> ExportFeedback {
+    restoreTrackAfterBatch()
     let report = ExportFeedback(message: message, details: if recovery.isEmpty() { [] } else { [recovery] })
     feedback = report
     return report
@@ -115,7 +175,7 @@ struct WorkspaceFlow {
     page = .batchProgress(retainedTrack: input, progress: progress)
   }
 
-  mut fn finishBatch(items: [NcmBatchResult], folder: string) -> ExportFeedback? {
+  private mut fn finishBatch(items: [NcmBatchResult], folder: string) -> ExportFeedback? {
     let .batchProgress(input, _) = page else { return none }
     let succeeded = items.count(item => item.outcome.succeeded())
     let failed = items.count() - succeeded
@@ -127,8 +187,7 @@ struct WorkspaceFlow {
     return summary
   }
 
-  mut fn endOperation() {
-    operation = none
+  private mut fn restoreTrackAfterBatch() {
     if let .batchProgress(input, _) = page { restoreTrack(input) }
   }
 
@@ -139,7 +198,7 @@ struct WorkspaceFlow {
     feedback = none
   }
 
-  mut fn restoreTrack(input: NcmSummary?) {
+  private mut fn restoreTrack(input: NcmSummary?) {
     page = if let track = input { .track(track) } else { .importFiles }
   }
 }
