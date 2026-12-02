@@ -1,3 +1,4 @@
+import platform/clock
 import platform/fs
 import platform/random
 import std/encoding
@@ -34,6 +35,90 @@ fn batchTestPaths(count: int) -> [string] {
 }
 
 let batchTestSuccess = NcmBatchOutcome.exported(NcmExportResult(destination: "track.mp3", warnings: [], inputByteCount: 1024))
+
+struct BatchDispatchStart {
+  elapsed: Duration
+  active: int
+}
+
+async fn observeBatchDispatch(paths: [string], delay: fn(int) -> Duration) -> [BatchDispatchStart] {
+  let start = clock.monotonic()
+  var active = 0
+  var starts: [BatchDispatchStart] = []
+  var conversions: [NcmBatchEvent] = []
+  var progress: [NcmBatchEvent] = []
+  let results = await runNcmBatch(paths, convert: path => {
+    let index = paths.index(input => input == path) else { return .failed("Unexpected batch input") }
+    active += 1
+    defer { active -= 1 }
+    starts.push(BatchDispatchStart(elapsed: clock.monotonic() - start, active: active))
+    conversions.push(.started(index: index, input: path))
+    await sleep(delay(index))
+    conversions.push(.finished(index: index, outcome: batchTestSuccess))
+    return batchTestSuccess
+  }, onProgress: event => { progress.push(event) })
+
+  expect(active == 0)
+  expect(starts.count() == paths.count())
+  expect(progress == conversions)
+  expect(results.map(result => result.input) == paths)
+  expect(!results.any(result => !result.outcome.succeeded()))
+  return starts
+}
+
+test "Batch export dispatch grows from two to four active conversions" {
+  // The second input finishes first, so completion and result order differ.
+  let starts = await observeBatchDispatch(batchTestPaths(40), delay: index => if index == 0 { 300ms } else { 250ms })
+  expect(starts.count(start => start.elapsed == 0ms) == 2)
+  let three = starts.index(start => start.active == 3) else { throw Error("Batch never dispatched three conversions") }
+  let four = starts.index(start => start.active == 4) else { throw Error("Batch never dispatched four conversions") }
+  expect(three < four)
+  expect(!starts.any(start => start.active > 4))
+}
+
+test "Batch export dispatch returns to two active conversions after a slower trial" {
+  // Keep the two-lane sample fast, then slow the conversions started by the trial.
+  let starts = await observeBatchDispatch(batchTestPaths(40), delay: index => if index < 5 { 250ms } else { 600ms })
+  expect(starts.count(start => start.elapsed == 0ms) == 2)
+  expect(starts.any(start => start.active == 3))
+  expect(!starts.any(start => start.active > 3))
+
+  // There is still plenty of queued work after the slower sample has finished.
+  let afterTrial = starts.filter(start => start.elapsed >= 2500ms)
+  expect(afterTrial.count() > 20)
+  expect(afterTrial.any(start => start.active == 2))
+  expect(!afterTrial.any(start => start.active > 2))
+}
+
+test "Batch export dispatch cancels expanded conversions together" {
+  let paths = batchTestPaths(40)
+  var started: [string] = []
+  var completed: [string] = []
+  var exited: [string] = []
+  var progress: [NcmBatchEvent] = []
+
+  // The baseline finishes at 500 ms and the next wave cannot finish before 750 ms.
+  let result = try? await withTimeout(625ms) {
+    return await runNcmBatch(paths, convert: path => {
+      started.push(path)
+      defer { exited.push(path) }
+      await sleep(250ms)
+      completed.push(path)
+      return batchTestSuccess
+    }, onProgress: event => { progress.push(event) })
+  }
+
+  expect(result == none)
+  expect(started.count() == 7)
+  expect(completed.count() == 4)
+  expect(exited.sorted() == started.sorted())
+  expect(progress.count() == 11)
+
+  await sleep(1s)
+  expect(started.count() == 7)
+  expect(completed.count() == 4)
+  expect(progress.count() == 11)
+}
 
 test "Batch export waits for the old limit to drain before sampling faster work" {
   var scheduler = startBatchScheduler(batchTestPaths(40), at: 0ms)
