@@ -1,6 +1,6 @@
-import std/crypto
+import platform/fs
+import platform/random
 import std/encoding
-import std/fs
 
 // Small FFmpeg FLAC fixtures with only STREAMINFO, zero MD5 and unknown maximum frame size.
 let oneFlacFrame = "664c614380000022040004000000000008150ac440f00000001800000000000000000000000000000000fff86908001778000000e2de"
@@ -108,7 +108,7 @@ test "NCM distinguishes ADTS AAC and free-format MP3 from supported MPEG Layer I
 }
 
 async fn exportTestAudio(input: bytes, extension: string) throws -> (bytes, [string]) {
-  let folder = fs.join([fs.tempDir(), "nnam-test-{crypto.uuid()}"])
+  let folder = fs.join([fs.tempDir(), "nnam-test-{random.uuid()}"])
   try fs.mkdirAll(folder)
   defer { try? fs.removeAll(folder) }
   let source = fs.join([folder, "track.ncm"])

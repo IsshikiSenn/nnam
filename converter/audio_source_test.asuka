@@ -1,6 +1,6 @@
-import std/crypto
+import platform/fs
+import platform/random
 import std/encoding
-import std/fs
 
 // Two known ciphertext periods computed independently for the key below.
 let audioCipherPeriod =
@@ -43,7 +43,7 @@ test "Audio source reads and copies known plaintext across key and chunk boundar
   expect((try? source.read(size + 1, length: 0)) == none)
   expect((try? source.read(size - 1, length: 2)) == none)
 
-  let path = fs.join([fs.tempDir(), "nnam-source-{crypto.uuid()}"])
+  let path = fs.join([fs.tempDir(), "nnam-source-{random.uuid()}"])
   let handle = nnam_output_open(path) else { throw Error("Unable to create test output") }
   let output = StreamOutput(handle: handle)
   defer { try? fs.remove(path) }

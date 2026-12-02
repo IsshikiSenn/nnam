@@ -1,4 +1,4 @@
-import std/time
+import platform/clock
 
 pub enum NcmBatchOutcome {
   exported(NcmExportResult)
@@ -30,7 +30,7 @@ pub async fn exportNcmBatch(paths: [string], folder: string,
 async fn runNcmBatch(paths: [string], convert: async fn(string) -> NcmBatchOutcome,
   onProgress: fn(NcmBatchEvent),
 ) -> [NcmBatchResult] {
-  var scheduler = startBatchScheduler(paths, at: time.monotonic())
+  var scheduler = startBatchScheduler(paths, at: clock.monotonic())
 
   // Both closures run on the main thread. Only conversion awaits the worker.
   let take: fn() -> BatchJob? = () => {
@@ -40,7 +40,7 @@ async fn runNcmBatch(paths: [string], convert: async fn(string) -> NcmBatchOutco
   }
   let complete: fn(BatchJob, NcmBatchOutcome) -> bool = (job, outcome) => {
     onProgress(.finished(index: job.index, outcome: outcome))
-    return scheduler.complete(job, outcome: outcome, at: time.monotonic())
+    return scheduler.complete(job, outcome: outcome, at: clock.monotonic())
   }
 
   await all(0..<batchInitialConcurrency, _ => await drainBatch(take, convert: convert, complete: complete))

@@ -1,6 +1,6 @@
 # 开发指南
 
-环境要求见[快速开始](../README.zh.md#快速开始)。编辑 `.asuka` 文件前运行 `asuka guide`，遇到诊断时用 `asuka explain <code>` 查询。Asuka 按包运行测试，在仓库根目录分别运行[应用和 `converter` 包的检查与测试](../README.zh.md#开发和构建)。
+环境要求见[快速开始](../README.zh.md#快速开始)。编辑 `.asuka` 文件前运行 `asuka guide`，遇到诊断时用 `asuka explain <code>` 查询。Asuka 按包运行测试，在仓库根目录分别运行[应用和 `converter` 包的检查与测试](../README.zh.md#开发和构建)。日常迭代可复用 `asuka test` 的成功结果缓存。完整回归加 `--no-cache`，确保重新执行文件 I/O 和排他发布等用例。
 
 ## 回归测试
 
@@ -10,22 +10,23 @@
 | --- | --- |
 | NCM 解析和解密 | [`ncm_test.asuka`](../converter/ncm_test.asuka) 覆盖 AES、填充、段截断和任意切分时的密钥流对齐。[`audio_source_test.asuka`](../converter/audio_source_test.asuka) 用独立固定密文覆盖非零起点、密钥流回绕、跨分块、短尾和越界复制。 |
 | 音频校验和标签 | [`audio_validation_test.asuka`](../converter/audio_validation_test.asuka) 覆盖音频边界与截断，并通过 worker 检查 MP3 标签处置和警告、FLAC 注释与图片迁移，以及压缩帧的字节一致性。另由 [`music_metadata_test.asuka`](../converter/music_metadata_test.asuka) 覆盖歌手字段、重复 `artist` 的末值为 `null` 时清空歌手列表，以及 ID3v2.3 文本编码。 |
-| 流式 I/O 和文件发布 | [`stream_io_test.asuka`](../converter/stream_io_test.asuka) 覆盖带 ID3 的 MP3 从非零音频偏移开始解密、连续完整块和末尾短块、带预留空间的跨窗口封面，以及源文件变化、目标发布失败和 FLAC 中途写入失败。失败回归检查已有导出文件和临时文件清理。 |
+| 流式 I/O 和文件发布 | [`stream_io_test.asuka`](../converter/stream_io_test.asuka) 覆盖带 ID3 的 MP3 从非零音频偏移开始解密、连续完整块和末尾短块、带预留空间的跨窗口封面，以及源文件变化、目标发布失败和 FLAC 标签写入中途失败。失败回归检查错误类型、已有导出文件和临时文件清理。 |
 | 批量调度 | [`batch_export_test.asuka`](../converter/batch_export_test.asuka) 用固定完成时刻覆盖并发升降、旧档收尾、失败样本和回退后的派发限制，并通过异步调度和真实 worker 分别覆盖进度、结果顺序、单项失败和重名发布。 |
-| 工作区流程 | [`app_test.asuka`](../app_test.asuka) 覆盖导入区的拖入提示、同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败、整批失败，以及系统打开无效文件后仍可访问成功批次的导出目录。 |
+| 工作区流程 | [`app_test.asuka`](../app_test.asuka) 覆盖导入区的拖入提示、同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败、整批失败，以及系统打开无效文件后仍可访问成功批次的导出目录。单曲导出还覆盖后缀错误、目标写入失败、源文件变更的恢复提示，以及重新导入后导出。 |
 
 在 macOS 上单独验证流式和批量导出时，可以按测试名称筛选。
 
 ```sh
-asuka test -p mac --json --run 'NCM worker' converter
-asuka test -p mac --json --run 'Batch export' converter
-asuka test -p mac --json --run 'Batch progress'
-asuka test -p mac --json --run 'Batch export UI'
+asuka test -t mac --json --no-cache --run 'NCM worker' converter
+asuka test -t mac --json --no-cache --run 'Batch export' converter
+asuka test -t mac --json --no-cache --run 'Batch progress'
+asuka test -t mac --json --no-cache --run 'Batch export UI'
+asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 ```
 
-在 macOS 运行 `asuka test --gui -p mac` 会启动原生应用，执行 [`flows/import.flow`](../flows/import.flow)，确认初始导入提示可见且文件选择和批量导出按钮可用。
+在 macOS 运行 `asuka test --gui -t mac` 会启动原生应用，执行 [`flows/import.flow`](../flows/import.flow)，确认初始导入提示可见且文件选择和批量导出按钮可用。
 
-修改界面时，可用 `asuka dev -p mac` 检查工作区。将窗口缩到 320 点宽，分别查看导入、曲目和批量结果，确认底部按钮换行后仍可操作，长文件名和反馈可滚动查看。用 Tab 检查底部按钮的焦点轮廓，用空格、回车和文件菜单验证操作，拖入 NCM 文件确认导入区高亮和提示。在系统浅色、深色和减少动态效果设置下分别检查工作区。
+修改界面时，可用 `asuka dev -t mac` 检查工作区。将窗口缩到 320 点宽，分别查看导入、曲目和批量结果，确认底部按钮换行后仍可操作，长文件名和反馈可滚动查看。用 Tab 检查底部按钮的焦点轮廓，用空格、回车和文件菜单验证操作，拖入 NCM 文件确认导入区高亮和提示。在系统浅色、深色和减少动态效果设置下分别检查工作区。
 
 ### 样本核对
 

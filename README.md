@@ -18,10 +18,10 @@ nnam is an independent third-party tool with no affiliation with NetEase Cloud M
 
 ## Quick start
 
-Running from source on macOS with Apple silicon requires Asuka 0.2.15 and the Xcode Command Line Tools. Install the command-line tools with `xcode-select --install`. Download or clone this repository, then run the following commands from its root.
+Running from source on macOS with Apple silicon requires Asuka 0.3.2 and the Xcode Command Line Tools. Install the command-line tools with `xcode-select --install`. Download or clone this repository, then run the following commands from its root.
 
 ```sh
-curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.2.15 sh
+curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.2 sh
 asuka dev
 ```
 
@@ -41,10 +41,10 @@ nnam supports FLAC and CBR or VBR MP3 with standard MPEG bitrates inside NCM fil
 
 ```sh
 asuka check --json
-asuka test --json
-asuka test --json converter
-asuka test --gui -p mac
-asuka build -p mac
+asuka test --json --no-cache
+asuka test --json --no-cache converter
+asuka test --gui -t mac
+asuka build -t mac
 ```
 
 macOS builds for Apple silicon produce an app, ZIP, and DMG in `dist/darwin-arm64/`. See the [developer documentation](docs/README.md) (Chinese) for module responsibilities, regression tests, and benchmarks.

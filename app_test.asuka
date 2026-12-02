@@ -1,8 +1,15 @@
 import platform/dialog
-import std/crypto
+import platform/fs
+import platform/random
 import std/encoding
-import std/fs
 import ./converter.{NcmExportResult}
+
+// NCM containing one 72-byte MPEG-2.5 frame and no tags or cover.
+let singleFrameNcmHex =
+  "4354454e4644414d0000300000002cced5eb69eafb14550d45bf61dd171d6290cf6a99b42f1c5ade0c0eb31383ea4ca29d5ca412437ebc4c9ba4f47d7a78" +
+  "0000000000000000000000000000000000" +
+  "fb656887bc8106b41dbf1f0f88e6e4d21c855faae5a6c731fd504e5aefdeabf3dca1039d" +
+  "690ca89673ed122c2d62736768deeda3dcdc9b6f1d8899ad7b2ee3952f498c3c9123e820"
 
 test "The import prompt changes while a drag is over the workspace" {
   let idle = mount(WorkspaceContent(WorkspaceFlow(), false), provide: WorkspaceTheme(dark: false))
@@ -58,20 +65,13 @@ test "Batch progress shows both active items and counts outcomes as they arrive"
 }
 
 test "Batch export UI shows each outcome and preserves the selected track" {
-  let root = fs.join([fs.tempDir(), "nnam-batch-ui-{crypto.uuid()}"])
+  let root = fs.join([fs.tempDir(), "nnam-batch-ui-{random.uuid()}"])
   try fs.mkdirAll(root)
   defer { try? fs.removeAll(root) }
   let good = fs.join([root, "good.ncm"])
   let broken = fs.join([root, "broken.ncm"])
-  // NCM containing one 72-byte MPEG-2.5 frame and no tags or cover.
-  let ncm = try encoding.hexDecode(
-    "4354454e4644414d0000300000002cced5eb69eafb14550d45bf61dd171d6290cf6a99b42f1c5ade0c0eb31383ea4ca29d5ca412437ebc4c9ba4f47d7a78" +
-      "0000000000000000000000000000000000" +
-      "fb656887bc8106b41dbf1f0f88e6e4d21c855faae5a6c731fd504e5aefdeabf3dca1039d" +
-      "690ca89673ed122c2d62736768deeda3dcdc9b6f1d8899ad7b2ee3952f498c3c9123e820",
-  )
   let frame = try encoding.hexDecode("ffe318c0" + "00".repeat(68))
-  try fs.write(good, data: ncm)
+  try fs.write(good, data: encoding.hexDecode(singleFrameNcmHex))
   try fs.write(broken, data: "not an NCM".bytes())
 
   let dialogs = dialog.fake()
@@ -112,7 +112,7 @@ test "Batch export UI shows each outcome and preserves the selected track" {
   app.expect("请选择 .ncm 文件")
   app.expect("批量导出完成，成功 1 个，失败 1 个")
   app.expect("已导出 good.mp3")
-  if @platform == .macOS {
+  if @target == .macOS {
     app.expect("打开导出文件夹")
     expect(!app.disabled("打开导出文件夹"))
   }
@@ -134,7 +134,7 @@ test "Batch export UI shows each outcome and preserves the selected track" {
   await app.idle()
   expect(dialogs.shown.count() == dialogCount + 1)
   app.expect("已导出 single.mp3")
-  if @platform == .macOS { app.expect("在 Finder 中显示") }
+  if @target == .macOS { app.expect("在 Finder 中显示") }
   expect(!app.disabled("导出 MP3…"))
 
   dialogs.opens = [broken]
@@ -148,7 +148,7 @@ test "Batch export UI shows each outcome and preserves the selected track" {
 }
 
 test "Batch export UI shows all failures without an output folder action" {
-  let root = fs.join([fs.tempDir(), "nnam-batch-ui-{crypto.uuid()}"])
+  let root = fs.join([fs.tempDir(), "nnam-batch-ui-{random.uuid()}"])
   try fs.mkdirAll(root)
   defer { try? fs.removeAll(root) }
   let broken = fs.join([root, "broken.ncm"])
@@ -168,4 +168,49 @@ test "Batch export UI shows all failures without an output folder action" {
   app.tap("返回导入")
   app.expect("拖入 NCM 文件")
   app.expectNo("批量导出结果")
+}
+
+test "Single export offers recovery for an invalid extension, unwritable destination and changed source" {
+  let root = fs.join([fs.tempDir(), "nnam-export-ui-{random.uuid()}"])
+  try fs.mkdirAll(root)
+  defer { try? fs.removeAll(root) }
+  let input = fs.join([root, "track.ncm"])
+  let ncm = try encoding.hexDecode(singleFrameNcmHex)
+  try fs.write(input, data: ncm)
+
+  let dialogs = dialog.fake()
+  dialogs.opens = [input]
+  let app = mount(ConverterScreen())
+  app.tap("选择 NCM 文件…")
+  await app.idle()
+
+  dialogs.saveTo = fs.join([root, "track.flac"])
+  app.tap("导出 MP3…")
+  await app.idle()
+  app.expect("输出文件扩展名需要为 .mp3")
+  app.expect("请重新导出，并将文件名改为以 .mp3 结尾。")
+
+  dialogs.saveTo = fs.join([root, "missing", "track.mp3"])
+  app.tap("导出 MP3…")
+  await app.idle()
+  app.expect("无法创建临时文件")
+  app.expect("请更换文件名或选择可写且空间充足的保存位置。")
+
+  try fs.write(input, data: bytes())
+  let output = fs.join([root, "track.mp3"])
+  dialogs.saveTo = output
+  app.tap("导出 MP3…")
+  await app.idle()
+  app.expect("NCM 文件已被修改，请重新选择")
+  app.expect("请重新选择源 NCM 文件，等待曲目信息更新后再导出。")
+  expect(!fs.exists(output))
+
+  try fs.write(input, data: ncm)
+  app.tap("选择 NCM 文件…")
+  await app.idle()
+  app.tap("导出 MP3…")
+  await app.idle()
+  app.expect("已导出 track.mp3")
+  let frame = try encoding.hexDecode("ffe318c0" + "00".repeat(68))
+  expect(try fs.read(output) == frame)
 }

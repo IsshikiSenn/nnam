@@ -1,4 +1,4 @@
-import std/fs
+import platform/fs
 import ./converter.{NcmBatchEvent, NcmBatchResult, NcmExportResult, NcmSummary}
 
 enum ExportDestination {

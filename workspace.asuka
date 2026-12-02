@@ -1,5 +1,5 @@
+import platform/fs
 import std/base
-import std/fs
 import ./converter.{NcmBatchResult, NcmSummary}
 
 // Sunbeam's semantic and flat-material tokens, resolved for each appearance.
@@ -201,12 +201,12 @@ component WorkspaceActions(flow: WorkspaceFlow) {
         WorkspaceButton("选择 NCM 文件…") {
           primary: track == none && returnLabel == none
           disabled: busy
-          hint: if @platform == .macOS { "选择 NCM 文件（⌘O）" } else { "选择 NCM 文件" }
+          hint: if @target == .macOS { "选择 NCM 文件（⌘O）" } else { "选择 NCM 文件" }
           on press { emit choose }
         }
         WorkspaceButton("批量导出…") {
           disabled: busy
-          hint: if @platform == .macOS { "批量导出（⌘B）" } else { "批量导出" }
+          hint: if @target == .macOS { "批量导出（⌘B）" } else { "批量导出" }
           on press { emit batch }
         }
       }
@@ -222,7 +222,7 @@ component WorkspaceActions(flow: WorkspaceFlow) {
               on press { emit back }
             }
           }
-          if @platform == .macOS {
+          if @target == .macOS {
             if let target = destination {
               WorkspaceButton(target.buttonTitle()) {
                 primary: returnLabel != none
@@ -235,7 +235,7 @@ component WorkspaceActions(flow: WorkspaceFlow) {
             WorkspaceButton("导出 {format}…") {
               primary: true
               disabled: flow.exportableTrack() == none
-              hint: if @platform == .macOS { "导出 {format}（⌘S）" } else { "导出 {format}" }
+              hint: if @target == .macOS { "导出 {format}（⌘S）" } else { "导出 {format}" }
               on press { emit save }
             }
           }

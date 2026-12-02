@@ -1,6 +1,6 @@
-import std/crypto
+import platform/fs
+import platform/random
 import std/encoding
-import std/fs
 
 test "Batch export reports starts and outcomes in processing order" {
   let paths = ["slow.ncm", "broken.ncm", "next.ncm"]
@@ -106,7 +106,7 @@ test "Batch export drains to two workers after a slower trial" {
 }
 
 test "Batch export keeps order, isolates failures, and publishes same names without overwriting" {
-  let root = fs.join([fs.tempDir(), "nnam-batch-{crypto.uuid()}"])
+  let root = fs.join([fs.tempDir(), "nnam-batch-{random.uuid()}"])
   let firstFolder = fs.join([root, "first"])
   let secondFolder = fs.join([root, "second"])
   let outputFolder = fs.join([root, "export"])

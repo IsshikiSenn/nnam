@@ -21,12 +21,12 @@ extern fn nnam_output_publish_new(temporary: CString, destination: CString) -> I
 struct StreamOutput {
   handle: StreamOutputHandle
 
-  fn write(data: bytes) throws {
-    if !nnam_output_write(handle, data) { throw Error("写入临时文件失败") }
+  fn write(data: bytes) throws(NcmError) {
+    if !nnam_output_write(handle, data) { throw NcmError.outputFailed(reason: "写入临时文件失败") }
   }
 
-  fn close() throws {
-    if !nnam_output_close(handle) { throw Error("关闭临时文件失败") }
+  fn close() throws(NcmError) {
+    if !nnam_output_close(handle) { throw NcmError.outputFailed(reason: "关闭临时文件失败") }
   }
 }
 
@@ -69,9 +69,9 @@ enum BinaryInput {
     }
   }
 
-  fn checkUnchanged() throws {
+  fn checkUnchanged() throws(NcmError) {
     if let .file(handle, _) = self {
-      if !nnam_input_unchanged(handle) { throw Error("NCM 文件已被修改，请重新选择") }
+      if !nnam_input_unchanged(handle) { throw NcmError.sourceChanged }
     }
   }
 

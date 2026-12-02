@@ -1,8 +1,8 @@
 import platform/accessibility
 import platform/dialog
+import platform/fs
 import platform/shell
-import std/fs
-import ./converter.{NcmConverter, exportNcmBatch}
+import ./converter.{NcmConverter, NcmError, exportNcmBatch}
 
 let ncmFilters = [dialog.Filter(name: "网易云音乐", extensions: ["ncm"])]
 
@@ -59,6 +59,13 @@ component ConverterScreen {
         let feedback = flow.finishExport(result)
         announceFeedback(feedback)
       }
+    } catch error: NcmError {
+      let recovery = match error {
+        .sourceChanged => "请重新选择源 NCM 文件，等待曲目信息更新后再导出。"
+        .invalidExtension(expected) => "请重新导出，并将文件名改为以 .{expected} 结尾。"
+        .outputFailed(_) => "请更换文件名或选择可写且空间充足的保存位置。"
+      }
+      reportError(error.message(), recovery: recovery)
     } catch error {
       reportError(error.message, recovery: "请检查源文件仍可读取，并选择有写入权限且空间充足的保存位置。")
     }
@@ -134,7 +141,7 @@ component ConverterScreen {
     }
   }
 
-  if @platform == .macOS {
+  if @target == .macOS {
     MenuBar {
       Menu("File") {
         MenuItem("选择 NCM 文件…") {

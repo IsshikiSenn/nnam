@@ -12,7 +12,7 @@ struct AudioSource {
 
   fn fileByteCount() -> int = input.count()
 
-  fn checkUnchanged() throws {
+  fn checkUnchanged() throws(NcmError) {
     try input.checkUnchanged()
   }
 

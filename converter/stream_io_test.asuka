@@ -1,9 +1,9 @@
-import std/crypto
+import platform/fs
+import platform/random
 import std/encoding
-import std/fs
 
 test "NCM worker streams MP3 and cover bytes across file windows" {
-  let folder = fs.join([fs.tempDir(), "nnam-test-{crypto.uuid()}"])
+  let folder = fs.join([fs.tempDir(), "nnam-test-{random.uuid()}"])
   try fs.mkdirAll(folder)
   defer { try? fs.removeAll(folder) }
   let input = fs.join([folder, "跨分块.ncm"])
@@ -32,7 +32,7 @@ test "NCM worker streams MP3 and cover bytes across file windows" {
 }
 
 test "NCM worker rejects a changed source and keeps the existing export" {
-  let folder = fs.join([fs.tempDir(), "nnam-test-{crypto.uuid()}"])
+  let folder = fs.join([fs.tempDir(), "nnam-test-{random.uuid()}"])
   try fs.mkdirAll(folder)
   defer { try? fs.removeAll(folder) }
   let input = fs.join([folder, "original.ncm"])
@@ -46,7 +46,10 @@ test "NCM worker rejects a changed source and keeps the existing export" {
   let converter = NcmConverter()
   try await converter.open(input)
   try fs.write(input, data: bytes())
-  expect((try? await converter.exportAudio(output)) == none)
+  do {
+    try await converter.exportAudio(output)
+    expect(false)
+  } catch NcmError.sourceChanged {}
   expect(try fs.read(output) == original)
   expect((try fs.readDir(folder)).count() == 2)
 
@@ -54,7 +57,12 @@ test "NCM worker rejects a changed source and keeps the existing export" {
   try await converter.open(input)
   let occupied = fs.join([folder, "occupied.mp3"])
   try fs.mkdirAll(occupied)
-  expect((try? await converter.exportAudio(occupied)) == none)
+  do {
+    try await converter.exportAudio(occupied)
+    expect(false)
+  } catch NcmError.outputFailed(reason) {
+    expect(!reason.isEmpty())
+  }
   expect((try fs.readDir(folder)).count() == 3)
 
   try await converter.exportAudio(output)
@@ -62,7 +70,7 @@ test "NCM worker rejects a changed source and keeps the existing export" {
 }
 
 test "NCM worker cleans up a partially written export and keeps the existing file" {
-  let folder = fs.join([fs.tempDir(), "nnam-test-{crypto.uuid()}"])
+  let folder = fs.join([fs.tempDir(), "nnam-test-{random.uuid()}"])
   try fs.mkdirAll(folder)
   defer { try? fs.removeAll(folder) }
   let input = fs.join([folder, "track.ncm"])
