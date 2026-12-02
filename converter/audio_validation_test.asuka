@@ -198,6 +198,33 @@ test "NCM keeps an unwritable ID3 tag verbatim and reports all skipped metadata"
   expect(silentWarnings.isEmpty())
 }
 
+test "NCM keeps a valid ID3v2.4 footer and reports skipped tag migration" {
+  let body = id3Frame("TIT2", payload: bytes([3, 65]), version: 4)
+  let header = testId3Header(4, length: body.count(), flags: 0x10)
+  let footer = "3DI".bytes().concat(header.slice(3, 10))
+  let audio = mpeg25Frame(1).concat(mpeg25Frame(2))
+  let original = header.concat(body).concat(footer).concat(audio)
+  let metadata = try encoding.hexDecode(recoveredTitleMetadata)
+  let (exported, warnings) = try await exportTestAudio(validationNcm(original, metadata: metadata), extension: "mp3")
+  expect(exported == original)
+  expect(warnings == ["已保留原有 ID3，未迁移 NCM 歌曲信息或封面"])
+}
+
+test "NCM updates an ID3v2.3 title and preserves unrelated tag and audio frames" {
+  let title = id3Frame("TIT2", payload: bytes([0, 65]), version: 3)
+  let trackNumber = id3Frame("TRCK", payload: bytes([0, 55]), version: 3)
+  let body = title.concat(trackNumber)
+  let audio = mpeg25Frame(1).concat(mpeg25Frame(2))
+  let original = testId3Header(3, length: body.count()).concat(body).concat(audio)
+  let metadata = try encoding.hexDecode(recoveredTitleMetadata)
+  let (exported, warnings) = try await exportTestAudio(validationNcm(original, metadata: metadata), extension: "mp3")
+  let updated = try encoding.hexDecode(
+    "494433030000000000315452434b0000000200000037544954320000001b000001fffe5200650063006f00760065007200650064002000f2660d54",
+  )
+  expect(exported == updated.concat(audio))
+  expect(warnings.isEmpty())
+}
+
 test "NCM rebuilds an ID3 tag with a broken internal frame length" {
   let metadata = try encoding.hexDecode(recoveredTitleMetadata)
   let body = "TIT2".bytes().concat(synchsafe(1000)).concat(bytes([0, 0, 3, 65]))

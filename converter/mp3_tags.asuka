@@ -1,30 +1,153 @@
 import std/encoding
 
-let mp3Fields = ["TIT2": "TITLE", "TPE1": "ARTIST", "TALB": "ALBUM"]
+private let mp3Fields = ["TIT2": "TITLE", "TPE1": "ARTIST", "TALB": "ALBUM"]
 
-struct Id3Frame {
+private enum Mp3TagDisposition {
+  merge(audioStart: int, version: int, frames: [Id3Frame])
+  preserve
+  replaceDamaged(audioStart: int)
+}
+
+struct Mp3Layout {
+  private disposition: Mp3TagDisposition
+
+  static fn inspect(source: AudioSource, hasId3: bool) throws -> Mp3Layout {
+    return Mp3Layout(disposition: try inspectMp3Tags(source, hasId3: hasId3))
+  }
+
+  fn write(source: AudioSource, tags: [string: string], cover: NcmCover?, destination: StreamOutput) throws -> [string] {
+    let hasTags = !tags.isEmpty() || cover != none
+    let noWarnings: [string] = []
+    let (position, warnings) = match disposition {
+      .merge(start, version, frames) => {
+        if hasTags {
+          try writeMp3Tags(source, version: version, originalFrames: frames, tags: tags, cover: cover, destination: destination)
+        }
+        (if hasTags { start } else { 0 }, noWarnings)
+      }
+      .preserve => (0, if hasTags { ["已保留原有 ID3，未迁移 NCM 歌曲信息或封面"] } else { noWarnings })
+      .replaceDamaged(start) => {
+        if hasTags {
+          try writeMp3Tags(source, version: 4, originalFrames: [], tags: tags, cover: cover, destination: destination)
+        }
+        (start, ["已移除损坏的 ID3 标签"])
+      }
+    }
+    try source.copy(from: position, length: source.count() - position, to: destination)
+    return warnings
+  }
+}
+
+private struct Id3Header {
+  version: int
+  revision: int
+  flags: int
+  declaredSize: int?
+
+  fn footerLength() -> int = if version == 4 && (flags & 0x10) != 0 { 10 } else { 0 }
+
+  fn matchesFooter(source: AudioSource, at: int) throws -> bool {
+    if source.count() - at < 10 { return false }
+    let footer = try source.read(at, length: 10)
+    return footer.slice(0, 3) == "3DI".bytes() &&
+      footer[3] == version && footer[4] == revision && footer[5] == flags &&
+      (try? readSynchsafe(footer, at: 6)) == at - 10
+  }
+}
+
+private struct Id3Frame {
   id: string
   offset: int
   length: int
   formatFlags: int
 }
 
-struct Id3Body {
+private struct Id3Body {
   end: int
   frames: [Id3Frame] = []
   complete: bool = true
 }
 
-fn readId3Body(source: AudioSource, header: bytes, limit: int) throws -> Id3Body {
-  let version = header[3]
+private fn inspectMp3Tags(source: AudioSource, hasId3: bool) throws -> Mp3TagDisposition {
+  let end = try mp3AudioEnd(source)
+  if !hasId3 {
+    try validateMp3Frames(source, start: 0, end: end)
+    return .merge(audioStart: 0, version: 4, frames: [])
+  }
+
+  if end < 10 { throw Error("MP3 的 ID3 标签头不完整") }
+  let data = try source.read(0, length: 10)
+  let version = data[3]
+  let revision = data[4]
+  let flags = data[5]
+  if version < 2 || version > 4 || revision == 0xff {
+    throw Error("MP3 的 ID3 标签版本不受支持")
+  }
+  let header = Id3Header(version: version, revision: revision, flags: flags, declaredSize: try? readSynchsafe(data, at: 6))
+  let footerLength = header.footerLength()
+  var declaredEnd: int? = none
+  if let size = header.declaredSize {
+    let tagEnd = 10 + size
+    if tagEnd + footerLength <= end && (footerLength == 0 || (try header.matchesFooter(source, at: tagEnd))) {
+      declaredEnd = tagEnd
+    }
+  }
+
+  // A tag-level transform can obscure its frame boundaries. Keep these tags
+  // verbatim when the declared boundary and audio are usable.
+  if flags != 0 && !(version == 4 && flags == 0x10) {
+    let tagEnd = declaredEnd else { throw Error("无法确认 MP3 音频起点，ID3 标签长度无效") }
+    try validateMp3Frames(source, start: tagEnd + footerLength, end: end)
+    return .preserve
+  }
+
+  if let tagEnd = declaredEnd {
+    let start = tagEnd + footerLength
+    let body = try readId3Body(source, header: header, limit: tagEnd)
+    if body.complete && body.end == tagEnd && (start == end || (try source.byteAt(start)) == 0xff) {
+      try validateMp3Frames(source, start: start, end: end)
+      if version == 2 || footerLength > 0 { return .preserve }
+      return .merge(audioStart: start, version: version, frames: body.frames)
+    }
+    if !body.complete && start < end && (try source.byteAt(start)) == 0xff {
+      do {
+        try validateMp3Frames(source, start: start, end: end)
+      } catch {
+        return try recoverMp3Tags(source, header: header, end: end)
+      }
+      try checkForPreviousMp3Frame(source, start: start, tagOffset: body.end)
+      return .replaceDamaged(audioStart: start)
+    }
+  }
+
+  return try recoverMp3Tags(source, header: header, end: end)
+}
+
+private fn recoverMp3Tags(source: AudioSource, header: Id3Header, end: int) throws -> Mp3TagDisposition {
+  // Recover only at the end of a readable ID3 frame chain, padding or footer.
+  // A sync word at an arbitrary byte could be inside a tag or a later frame.
+  let body = try readId3Body(source, header: header, limit: end)
+  let footerLength = header.footerLength()
+  let start = body.end + footerLength
+  if !body.complete || start >= end || (try source.byteAt(start)) != 0xff ||
+    (footerLength > 0 && !(try header.matchesFooter(source, at: body.end))) {
+    throw Error("无法确认 MP3 音频起点，ID3 标签长度无效")
+  }
+  try validateMp3Frames(source, start: start, end: end)
+  try checkForPreviousMp3Frame(source, start: start, tagOffset: 10)
+  return .replaceDamaged(audioStart: start)
+}
+
+private fn readId3Body(source: AudioSource, header: Id3Header, limit: int) throws -> Id3Body {
+  let version = header.version
   let idLength = if version == 2 { 3 } else { 4 }
   let frameHeaderLength = if version == 2 { 6 } else { 10 }
-  let hasFooter = version == 4 && (header[5] & 0x10) != 0
+  let hasFooter = header.footerLength() > 0
   var frames: [Id3Frame] = []
   var offset = 10
   while offset < limit {
     let first = try source.byteAt(offset)
-    if first == 0xff || (hasFooter && first == 0x33 && (try matchesId3Footer(source, at: offset, header: header))) {
+    if first == 0xff || (hasFooter && first == 0x33 && (try header.matchesFooter(source, at: offset))) {
       break
     }
     if first == 0 {
@@ -61,7 +184,7 @@ fn readId3Body(source: AudioSource, header: bytes, limit: int) throws -> Id3Body
   return Id3Body(end: offset, frames: frames)
 }
 
-fn skipId3Padding(source: AudioSource, from: int, limit: int) throws -> int {
+private fn skipId3Padding(source: AudioSource, from: int, limit: int) throws -> int {
   var offset = from
   while offset < limit {
     let window = try source.read(offset, length: min(chunkSize, limit - offset))
@@ -73,25 +196,11 @@ fn skipId3Padding(source: AudioSource, from: int, limit: int) throws -> int {
   return offset
 }
 
-fn writeMp3Audio(source: AudioSource, layout: Mp3Layout, tags: [string: string], cover: NcmCover?, destination: StreamOutput) throws -> [string] {
-  let hasTags = !tags.isEmpty() || cover != none
-  let noWarnings: [string] = []
-  let (rewrite, position, warnings) = match layout.tagDisposition {
-    .merge => (hasTags, if hasTags { layout.audioStart } else { 0 }, noWarnings)
-    .preserve => (false, 0, if hasTags { ["已保留原有 ID3，未迁移 NCM 歌曲信息或封面"] } else { noWarnings })
-    .replaceDamaged => (hasTags, layout.audioStart, ["已移除损坏的 ID3 标签"])
-  }
-  if rewrite {
-    try writeMp3Tags(source, layout: layout, tags: tags, cover: cover, destination: destination)
-  }
-  try source.copy(from: position, length: source.count() - position, to: destination)
-  return warnings
-}
-
-fn writeMp3Tags(source: AudioSource, layout: Mp3Layout, tags: [string: string], cover: NcmCover?, destination: StreamOutput) throws {
-  let version = layout.id3Version
+private fn writeMp3Tags(source: AudioSource, version: int, originalFrames: [Id3Frame],
+  tags: [string: string], cover: NcmCover?, destination: StreamOutput,
+) throws {
   var frames: [Id3Frame] = []
-  for frame in layout.frames {
+  for frame in originalFrames {
     var replace = false
     if let field = mp3Fields[frame.id] { replace = tags.has(field) }
     let bodyLength = frame.length - 10
@@ -140,7 +249,7 @@ fn writeMp3Tags(source: AudioSource, layout: Mp3Layout, tags: [string: string], 
   }
 }
 
-fn isFrontCover(picture: bytes) -> bool {
+private fn isFrontCover(picture: bytes) -> bool {
   // The MIME type is always a zero-terminated byte string after the encoding byte.
   for index in 1..<(picture.count() - 1) {
     if picture[index] == 0 { return picture[index + 1] == 3 }
@@ -148,16 +257,16 @@ fn isFrontCover(picture: bytes) -> bool {
   return false
 }
 
-fn id3Frame(identifier: string, payload: bytes, version: int) -> bytes {
+private fn id3Frame(identifier: string, payload: bytes, version: int) -> bytes {
   return id3FrameHeader(identifier, length: payload.count(), version: version).concat(payload)
 }
 
-fn id3FrameHeader(identifier: string, length: int, version: int) -> bytes {
+private fn id3FrameHeader(identifier: string, length: int, version: int) -> bytes {
   let size = if version == 4 { synchsafe(length) } else { big32(length) }
   return identifier.bytes().concat(size).concat(bytes([0, 0]))
 }
 
-fn readSynchsafe(data: bytes, at: int) throws -> int {
+private fn readSynchsafe(data: bytes, at: int) throws -> int {
   var size = 0
   for index in at..<(at + 4) {
     if data[index] > 0x7f { throw Error("MP3 标签长度编码无效") }
@@ -166,11 +275,11 @@ fn readSynchsafe(data: bytes, at: int) throws -> int {
   return size
 }
 
-fn synchsafe(size: int) -> bytes {
+private fn synchsafe(size: int) -> bytes {
   return bytes([(size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f])
 }
 
-fn id3Utf16(text: string) -> bytes {
+private fn id3Utf16(text: string) -> bytes {
   // ID3v2.3 uses UTF-16 with a BOM for Unicode text.
   return bytes([1]).concat(encoding.utf16Encode(text, endian: .little, bom: true))
 }

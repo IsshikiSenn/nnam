@@ -16,7 +16,7 @@ enum AudioFormat {
         return []
       }
       .mp3(layout) => {
-        return try writeMp3Audio(source, layout: layout, tags: tags, cover: cover, destination: destination)
+        return try layout.write(source, tags: tags, cover: cover, destination: destination)
       }
     }
   }
@@ -42,7 +42,7 @@ fn inspectAudioFormat(source: AudioSource) throws -> AudioFormat {
   let hasId3 = header.count() >= 3 && header.slice(0, 3) == "ID3".bytes()
   if hasId3 ||
     (header.count() >= 2 && header[0] == 0xff && (header[1] & 0xe0) == 0xe0) {
-    return .mp3(layout: try inspectMp3(source, hasTag: hasId3))
+    return .mp3(layout: try Mp3Layout.inspect(source, hasId3: hasId3))
   }
   throw Error("无法识别解密后的音频格式，目前支持 FLAC 和 MP3")
 }

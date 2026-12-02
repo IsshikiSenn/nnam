@@ -1,28 +1,8 @@
-let mpeg1Layer3Rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
-let mpeg2Layer3Rates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
-let mpeg1SampleRates = [44100, 48000, 32000]
+private let mpeg1Layer3Rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+private let mpeg2Layer3Rates = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+private let mpeg1SampleRates = [44100, 48000, 32000]
 // The largest supported frame is 1440 bytes plus one byte of padding.
-let maxMp3FrameLength = 1441
-
-enum Mp3TagDisposition {
-  merge
-  preserve
-  replaceDamaged
-}
-
-struct Mp3Layout {
-  audioStart: int
-  id3Version: int = 4
-  frames: [Id3Frame] = []
-  tagDisposition: Mp3TagDisposition = .merge
-}
-
-fn matchesId3Footer(source: AudioSource, at: int, header: bytes) throws -> bool {
-  if source.count() - at < 10 { return false }
-  let footer = try source.read(at, length: 10)
-  return footer.slice(0, 3) == "3DI".bytes() && footer.slice(3, 6) == header.slice(3, 6) &&
-    (try? readSynchsafe(footer, at: 6)) == at - 10
-}
+private let maxMp3FrameLength = 1441
 
 fn mp3AudioEnd(source: AudioSource) throws -> int {
   var end = source.count()
@@ -52,77 +32,6 @@ fn mp3AudioEnd(source: AudioSource) throws -> int {
   return tagStart
 }
 
-fn inspectMp3(source: AudioSource, hasTag: bool) throws -> Mp3Layout {
-  let end = try mp3AudioEnd(source)
-  if !hasTag {
-    try validateMp3Frames(source, start: 0, end: end)
-    return Mp3Layout(audioStart: 0)
-  }
-
-  if end < 10 { throw Error("MP3 的 ID3 标签头不完整") }
-  let header = try source.read(0, length: 10)
-  let version = header[3]
-  let flags = header[5]
-  if version < 2 || version > 4 || header[4] == 0xff {
-    throw Error("MP3 的 ID3 标签版本不受支持")
-  }
-  let hasFooter = version == 4 && (flags & 0x10) != 0
-  let footerLength = if hasFooter { 10 } else { 0 }
-  let declaredSize = try? readSynchsafe(header, at: 6)
-  var declaredEnd: int? = none
-  if let size = declaredSize {
-    let tagEnd = 10 + size
-    if tagEnd + footerLength <= end && (!hasFooter || (try matchesId3Footer(source, at: tagEnd, header: header))) {
-      declaredEnd = tagEnd
-    }
-  }
-
-  // A tag-level transform can obscure its frame boundaries. Keep these tags
-  // verbatim when the declared boundary and audio are usable.
-  if flags != 0 && !(version == 4 && flags == 0x10) {
-    let tagEnd = declaredEnd else { throw Error("无法确认 MP3 音频起点，ID3 标签长度无效") }
-    let start = tagEnd + footerLength
-    try validateMp3Frames(source, start: start, end: end)
-    return Mp3Layout(audioStart: start, tagDisposition: .preserve)
-  }
-
-  if let tagEnd = declaredEnd {
-    let start = tagEnd + footerLength
-    let body = try readId3Body(source, header: header, limit: tagEnd)
-    if body.complete && body.end == tagEnd && (start == end || (try source.byteAt(start)) == 0xff) {
-      try validateMp3Frames(source, start: start, end: end)
-      return Mp3Layout(audioStart: start, id3Version: version, frames: body.frames,
-        tagDisposition: if version == 2 || hasFooter { .preserve } else { .merge })
-    }
-    if !body.complete && start < end && (try source.byteAt(start)) == 0xff {
-      do {
-        try validateMp3Frames(source, start: start, end: end)
-      } catch {
-        return try recoverMp3Layout(source, header: header, end: end)
-      }
-      try checkForPreviousMp3Frame(source, start: start, tagOffset: body.end)
-      return Mp3Layout(audioStart: start, tagDisposition: .replaceDamaged)
-    }
-  }
-
-  return try recoverMp3Layout(source, header: header, end: end)
-}
-
-fn recoverMp3Layout(source: AudioSource, header: bytes, end: int) throws -> Mp3Layout {
-  // Recover only at the end of a readable ID3 frame chain, padding or footer.
-  // A sync word at an arbitrary byte could be inside a tag or a later frame.
-  let body = try readId3Body(source, header: header, limit: end)
-  let hasFooter = header[3] == 4 && (header[5] & 0x10) != 0
-  let start = body.end + (if hasFooter { 10 } else { 0 })
-  if !body.complete || start >= end || (try source.byteAt(start)) != 0xff ||
-    (hasFooter && !(try matchesId3Footer(source, at: body.end, header: header))) {
-    throw Error("无法确认 MP3 音频起点，ID3 标签长度无效")
-  }
-  try validateMp3Frames(source, start: start, end: end)
-  try checkForPreviousMp3Frame(source, start: start, tagOffset: 10)
-  return Mp3Layout(audioStart: start, tagDisposition: .replaceDamaged)
-}
-
 fn checkForPreviousMp3Frame(source: AudioSource, start: int, tagOffset: int) throws {
   // A valid suffix can begin at the second frame. Rule out a contiguous
   // predecessor before removing bytes at a suspect tag boundary.
@@ -143,7 +52,7 @@ fn validateMp3Frames(source: AudioSource, start: int, end: int) throws {
   }
 }
 
-fn mp3FrameLength(source: AudioSource, at: int, end: int, firstFrame: bool) throws -> int {
+private fn mp3FrameLength(source: AudioSource, at: int, end: int, firstFrame: bool) throws -> int {
   let remaining = end - at
   if remaining < 4 { throw Error("MP3 音频帧头不完整") }
   let first = try source.byteAt(at)

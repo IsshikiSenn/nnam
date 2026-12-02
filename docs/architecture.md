@@ -41,7 +41,7 @@
 
 ## 格式校验与标签写入
 
-[`AudioFormat`](../converter/audio_format.asuka) 表示已校验的 FLAC 或 MP3。MP3 分支携带帧和标签布局，由 [`mp3_tags.asuka`](../converter/mp3_tags.asuka) 统一决定标签处置、复制起点和警告。FLAC 校验与标签写入共用元数据链的读取逻辑，需要迁移时从源文件重新读取元数据链。
+[`AudioFormat`](../converter/audio_format.asuka) 表示已校验的 FLAC 或 MP3。MP3 模块在打开时读取前置 ID3，调用 [`mp3_validation.asuka`](../converter/mp3_validation.asuka) 检查 MPEG 帧和尾部标签，并在 [`Mp3Layout`](../converter/mp3_tags.asuka) 内保存已校验的标签处置。导出时，`Mp3Layout` 根据可用的歌曲信息和封面决定标签写入、复制起点和警告。FLAC 校验与标签写入共用元数据链的读取逻辑，需要迁移时从源文件重新读取元数据链。
 
 | 格式 | 打开时 | 导出时 |
 | --- | --- | --- |
