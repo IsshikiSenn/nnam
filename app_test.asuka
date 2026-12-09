@@ -2,7 +2,7 @@ import platform/dialog
 import platform/fs
 import platform/random
 import std/encoding
-import ./converter.{NcmExportResult, NcmSummary}
+import ./converter.{NcmBatchResult, NcmExportResult, NcmSummary}
 
 // NCM containing one 72-byte MPEG-2.5 frame and no tags or cover.
 let singleFrameNcmHex =
@@ -108,15 +108,61 @@ test "Batch progress shows both active items and counts outcomes as they arrive"
   app.expect("next.ncm")
 }
 
-test "Batch export UI shows each outcome and preserves the selected track" {
+test "Batch retry merges repeated input paths by row and restores prior results on interruption" {
+  var flow = WorkspaceFlow()
+  expect(flow.beginBatchRetry() == none)
+  let folder = "/output"
+  let repeated = "/music/repeated.ncm"
+  let other = "/music/other.ncm"
+  let firstExport = NcmExportResult(destination: "/output/repeated.mp3", warnings: ["original warning"])
+  let first = NcmBatchResult(input: repeated, outcome: .exported(firstExport))
+  let otherFailure = NcmBatchResult(input: other, outcome: .failed("other failure"))
+  let repeatedFailure = NcmBatchResult(input: repeated, outcome: .failed("repeated failure"))
+  flow.beginBatch(total: 3)
+  flow.finishOperation(.batch(items: [first, otherFailure, repeatedFailure], folder: folder))
+
+  let request = flow.beginBatchRetry() else { throw Error("Expected failed items to be retryable") }
+  expect(request.paths == [other, repeated])
+  expect(request.folder == folder)
+  expect(flow.isBusy())
+  expect(flow.beginBatchRetry() == none)
+  expect(flow.beginOpening([other]) == none)
+  flow.updateBatch(.started(index: 0, input: other))
+  let .batchProgress(_, progress, _) = flow.page else { throw Error("Expected retry progress") }
+  expect(progress.total == 2)
+  expect(progress.active.count() == 1)
+  flow.finishOperation(.cancelled)
+  expect(!flow.isBusy())
+  expect(flow.page.batchResult()?.summary.message == "批量导出完成，成功 1 个，失败 2 个")
+
+  expect(flow.beginBatchRetry() != none)
+  flow.finishOperation(.failed(message: "retry interrupted", recovery: "try again"))
+  expect(flow.feedback?.message == "retry interrupted")
+  expect(flow.page.batchResult()?.summary.message == "批量导出完成，成功 1 个，失败 2 个")
+
+  expect(flow.beginBatchRetry() != none)
+  let retryExport = NcmExportResult(destination: "/output/repeated (2).mp3", warnings: [])
+  let retryFailure = NcmBatchResult(input: other, outcome: .failed("latest failure"))
+  let retrySuccess = NcmBatchResult(input: repeated, outcome: .exported(retryExport))
+  flow.finishOperation(.batch(items: [retryFailure, retrySuccess], folder: folder))
+  let result = flow.page.batchResult() else { throw Error("Expected merged results") }
+  expect(result.summary.message == "批量导出完成，成功 2 个，失败 1 个")
+  expect(result.items == [first, retryFailure, retrySuccess])
+  expect(flow.beginBatchRetry()?.paths == [other])
+}
+
+test "Batch export UI retries only failed items and preserves the selected track" {
   let root = fs.join([fs.tempDir(), "nnam-batch-ui-{random.uuid()}"])
   try fs.mkdirAll(root)
   defer { try? fs.removeAll(root) }
   let good = fs.join([root, "good.ncm"])
   let broken = fs.join([root, "broken.ncm"])
+  let remaining = fs.join([root, "remaining.ncm"])
   let frame = try encoding.hexDecode("ffe318c0" + "00".repeat(68))
-  try fs.write(good, data: encoding.hexDecode(singleFrameNcmHex))
+  let ncm = try encoding.hexDecode(singleFrameNcmHex)
+  try fs.write(good, data: ncm)
   try fs.write(broken, data: "not an NCM".bytes())
+  try fs.write(remaining, data: "not an NCM".bytes())
 
   let dialogs = dialog.fake()
   dialogs.opens = [good]
@@ -125,7 +171,7 @@ test "Batch export UI shows each outcome and preserves the selected track" {
   await app.idle()
   app.expect("导出 MP3…")
 
-  dialogs.opens = [good, broken]
+  dialogs.opens = [broken, good, remaining]
   app.tap("批量导出…")
   await app.idle()
   app.expectNo("正在批量导出")
@@ -143,8 +189,8 @@ test "Batch export UI shows each outcome and preserves the selected track" {
     "folder 选择批量导出目录",
   ])
   app.expectNo("正在批量导出")
-  app.expect("批量导出完成，成功 1 个，失败 1 个")
-  app.expect("请查看失败原因，处理后可重新选择这些文件导出。")
+  app.expect("批量导出完成，成功 1 个，失败 2 个")
+  app.expect("请查看失败原因，处理后可重试失败项。")
   app.expect("已导出 good.mp3")
   app.expect("源文件未提供歌曲信息")
   app.expect("导出失败：请选择有效的 NCM 文件")
@@ -154,12 +200,38 @@ test "Batch export UI shows each outcome and preserves the selected track" {
   app.openURL("file:///tmp/invalid.txt")
   await app.idle()
   app.expect("请选择 .ncm 文件")
-  app.expect("批量导出完成，成功 1 个，失败 1 个")
+  app.expect("批量导出完成，成功 1 个，失败 2 个")
   app.expect("已导出 good.mp3")
   if @target == .macOS {
     app.expect("打开导出文件夹")
     expect(!app.disabled("打开导出文件夹"))
   }
+
+  let initialDialogCount = dialogs.shown.count()
+  try fs.write(broken, data: ncm)
+  try fs.remove(remaining)
+  app.tap("重试失败项")
+  await app.idle()
+  expect(dialogs.shown.count() == initialDialogCount)
+  app.expect("批量导出完成，成功 2 个，失败 1 个")
+  app.expect("导出失败：无法打开 NCM 文件")
+  app.expectNo("导出失败：请选择有效的 NCM 文件")
+  expect(app.texts().filter(text => ["broken.ncm", "good.ncm", "remaining.ncm"].contains(text)) ==
+    ["broken.ncm", "good.ncm", "remaining.ncm"])
+  expect(app.texts().count(text => text == "源文件未提供歌曲信息") == 2)
+  expect(try fs.read(fs.join([root, "broken.mp3"])) == frame)
+  expect(try fs.read(fs.join([root, "good.mp3"])) == frame)
+  expect(!fs.exists(fs.join([root, "good (2).mp3"])))
+
+  try fs.write(remaining, data: ncm)
+  app.tap("重试失败项")
+  await app.idle()
+  expect(dialogs.shown.count() == initialDialogCount)
+  app.expect("批量导出完成，成功 3 个，失败 0 个")
+  app.expectNo("重试失败项")
+  expect(try fs.read(fs.join([root, "remaining.mp3"])) == frame)
+  expect(!fs.exists(fs.join([root, "broken (2).mp3"])))
+  expect(!fs.exists(fs.join([root, "good (2).mp3"])))
 
   app.tap("返回曲目")
   app.expectNo("批量导出结果")
@@ -181,7 +253,8 @@ test "Batch export UI shows each outcome and preserves the selected track" {
   if @target == .macOS { app.expect("在 Finder 中显示") }
   expect(!app.disabled("导出 MP3…"))
 
-  dialogs.opens = [broken]
+  try fs.write(remaining, data: "not an NCM".bytes())
+  dialogs.opens = [remaining]
   app.tap("选择 NCM 文件…")
   await app.idle()
   app.expect("请选择有效的 NCM 文件")
@@ -191,7 +264,7 @@ test "Batch export UI shows each outcome and preserves the selected track" {
   app.expectNo("在 Finder 中显示")
 }
 
-test "Batch export UI shows all failures without an output folder action" {
+test "Batch export UI can retry an all-failed batch in its original folder" {
   let root = fs.join([fs.tempDir(), "nnam-batch-ui-{random.uuid()}"])
   try fs.mkdirAll(root)
   defer { try? fs.removeAll(root) }
@@ -208,6 +281,16 @@ test "Batch export UI shows all failures without an output folder action" {
   app.expect("导出失败：请选择有效的 NCM 文件")
   app.expectNo("打开导出文件夹")
   app.expectNo("在 Finder 中显示")
+
+  let initialDialogCount = dialogs.shown.count()
+  try fs.write(broken, data: encoding.hexDecode(singleFrameNcmHex))
+  app.tap("重试失败项")
+  await app.idle()
+  expect(dialogs.shown.count() == initialDialogCount)
+  app.expect("批量导出完成，成功 1 个，失败 0 个")
+  app.expectNo("重试失败项")
+  expect(fs.exists(fs.join([root, "broken.mp3"])))
+  if @target == .macOS { app.expect("打开导出文件夹") }
 
   app.tap("返回导入")
   app.expect("拖入 NCM 文件")

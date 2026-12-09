@@ -62,8 +62,18 @@ component ConverterScreen {
   async fn exportPaths(paths: [string]) throws -> WorkspaceOperationResult {
     let folder = try await dialog.chooseFolder(title: "选择批量导出目录") else { return .cancelled }
     flow.beginBatch(total: paths.count())
+    return await runBatch(paths, folder: folder)
+  }
+
+  async fn runBatch(paths: [string], folder: string) -> WorkspaceOperationResult {
     let results = await exportNcmBatch(paths, folder: folder, onProgress: event => { flow.updateBatch(event) })
     return .batch(items: results, folder: folder)
+  }
+
+  async fn retryBatch() {
+    let retry = flow.beginBatchRetry() else { return }
+    await runOperation("请检查失败项的源文件和原导出目录后重试。", perform: () =>
+      await runBatch(retry.paths, folder: retry.folder))
   }
 
   async fn showDestination() {
@@ -149,6 +159,7 @@ component ConverterScreen {
         on save { await exportFile() }
         on reveal { await showDestination() }
         on back { flow.leaveBatchResults() }
+        on retry { await retryBatch() }
       }
       dropTypes: if busy { [] } else { ["*/*"] }
       on drop(drop) {

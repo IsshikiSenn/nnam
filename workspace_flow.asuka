@@ -14,13 +14,26 @@ struct ExportFeedback {
 
 struct WorkspaceBatchResult {
   items: [NcmBatchResult]
+  folder: string
   summary: ExportFeedback
+
+  fn hasFailures() -> bool = items.any(item => !item.outcome.succeeded())
+}
+
+struct WorkspaceBatchRetry {
+  previous: WorkspaceBatchResult
+  indices: [int]
+}
+
+struct WorkspaceBatchRequest {
+  paths: [string]
+  folder: string
 }
 
 enum WorkspacePage {
   importFiles
   track(NcmSummary)
-  batchProgress(retainedTrack: NcmSummary?, progress: BatchProgress)
+  batchProgress(retainedTrack: NcmSummary?, progress: BatchProgress, retry: WorkspaceBatchRetry?)
   batchResults(retainedTrack: NcmSummary?, result: WorkspaceBatchResult)
 
   fn returnLabel() -> string? = match self {
@@ -36,7 +49,7 @@ enum WorkspacePage {
   fn retainedTrack() -> NcmSummary? = match self {
     .importFiles => none
     .track(input) => input
-    .batchProgress(input, _) => input
+    .batchProgress(input, _, _) => input
     .batchResults(input, _) => input
   }
 
@@ -132,7 +145,7 @@ struct WorkspaceFlow {
       .failed(message, recovery) => failOperation(message, recovery: recovery)
       .exportFailed(error) => failExport(error)
       .cancelled => {
-        restoreTrackAfterBatch()
+        restoreAfterBatch()
         none
       }
     }
@@ -155,40 +168,68 @@ struct WorkspaceFlow {
   }
 
   private mut fn failOperation(message: string, recovery: string) -> ExportFeedback {
-    restoreTrackAfterBatch()
+    restoreAfterBatch()
     let report = ExportFeedback(message: message, details: if recovery.isEmpty() { [] } else { [recovery] })
     feedback = report
     return report
   }
 
-  mut fn beginBatch(total: int) {
+  mut fn beginBatch(total: int, retry: WorkspaceBatchRetry? = none) {
     let input = page.retainedTrack()
     operation = .exportingBatch
-    page = .batchProgress(retainedTrack: input, progress: BatchProgress(total: total))
+    page = .batchProgress(retainedTrack: input, progress: BatchProgress(total: total), retry: retry)
     feedback = none
   }
 
-  mut fn updateBatch(event: NcmBatchEvent) {
-    let .batchProgress(input, current) = page else { return }
-    var progress = current
-    progress.apply(event)
-    page = .batchProgress(retainedTrack: input, progress: progress)
+  mut fn beginBatchRetry() -> WorkspaceBatchRequest? {
+    if isBusy() { return none }
+    let previous = page.batchResult() else { return none }
+    var paths: [string] = []
+    var indices: [int] = []
+    for (index, item) in previous.items.enumerated() {
+      if !item.outcome.succeeded() {
+        paths.push(item.input)
+        indices.push(index)
+      }
+    }
+    if paths.isEmpty() { return none }
+    beginBatch(total: paths.count(), retry: WorkspaceBatchRetry(previous: previous, indices: indices))
+    return WorkspaceBatchRequest(paths: paths, folder: previous.folder)
   }
 
-  private mut fn finishBatch(items: [NcmBatchResult], folder: string) -> ExportFeedback? {
-    let .batchProgress(input, _) = page else { return none }
+  mut fn updateBatch(event: NcmBatchEvent) {
+    let .batchProgress(input, current, retry) = page else { return }
+    var progress = current
+    progress.apply(event)
+    page = .batchProgress(retainedTrack: input, progress: progress, retry: retry)
+  }
+
+  private mut fn finishBatch(roundItems: [NcmBatchResult], folder: string) -> ExportFeedback? {
+    let .batchProgress(input, _, retry) = page else { return none }
+    var items = roundItems
+    if let retry = retry {
+      items = retry.previous.items
+      // Each retry result corresponds to its input position, even for repeated paths.
+      for (index, item) in roundItems.enumerated() { items[retry.indices[index]] = item }
+    }
     let succeeded = items.count(item => item.outcome.succeeded())
     let failed = items.count() - succeeded
     let summary = ExportFeedback(message: "批量导出完成，成功 {succeeded} 个，失败 {failed} 个",
-      details: if failed == 0 { [] } else { ["请查看失败原因，处理后可重新选择这些文件导出。"] },
+      details: if failed == 0 { [] } else { ["请查看失败原因，处理后可重试失败项。"] },
       destination: if succeeded > 0 { .folder(folder) } else { none })
-    let result = WorkspaceBatchResult(items: items, summary: summary)
+    let result = WorkspaceBatchResult(items: items, folder: folder, summary: summary)
     page = .batchResults(retainedTrack: input, result: result)
     return summary
   }
 
-  private mut fn restoreTrackAfterBatch() {
-    if let .batchProgress(input, _) = page { restoreTrack(input) }
+  private mut fn restoreAfterBatch() {
+    if let .batchProgress(input, _, retry) = page {
+      if let retry = retry {
+        page = .batchResults(retainedTrack: input, result: retry.previous)
+      } else {
+        restoreTrack(input)
+      }
+    }
   }
 
   mut fn leaveBatchResults() {

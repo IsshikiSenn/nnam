@@ -31,7 +31,7 @@ asuka dev
 
   <img src="assets/screenshots/track.png" alt="Example track details showing the title, artist, album, embedded cover status, and Export FLAC button" width="600">
 
-- **Batch export.** Click **批量导出…** (Batch Export, ⌘B) or drag in multiple `.ncm` files, then choose a destination folder. The progress panel shows the processed, successful, and failed counts, along with the files currently being processed. Failed files count toward the processed total, and exports with tag warnings count as successful. Results appear in selection order. If a filename is already taken, nnam tries suffixes such as ` (2)` and ` (3)`.
+- **Batch export.** Click **批量导出…** (Batch Export, ⌘B) or drag in multiple `.ncm` files, then choose a destination folder. The progress panel shows the processed, successful, and failed counts, along with the files currently being processed. Failed files count toward the processed total, and exports with tag warnings count as successful. Results appear in selection order. If a filename is already taken, nnam tries suffixes such as ` (2)` and ` (3)`. When a batch has failures, click **重试失败项** (Retry Failed Items) to retry them in the original folder. Progress counts only the current retry, then the original results and totals update without re-exporting successful files.
 
   <img src="assets/screenshots/batch.png" alt="Dark-mode batch results showing a successful export, an export with a missing metadata warning, and a failed file" width="600">
 
