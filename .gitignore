@@ -3,3 +3,7 @@
 # Keep your upload key out of the repository, and backed up.
 *.jks
 *.keystore
+
+# Local macOS files and scratch notes.
+.DS_Store
+/.scratch/
