@@ -1,0 +1,56 @@
+import platform/fs
+import std/json
+import std/regex
+import std/semver
+
+struct DoctorCheck {
+  name: string
+  ok: bool
+  optional: bool = false
+  detail: string = ""
+  fix: string = ""
+}
+
+struct PlatformReport {
+  platform: string
+  ready: bool
+  checks: [DoctorCheck]
+}
+
+// Use the same JDK and SDK as the installed CLI, even when JAVA_HOME points elsewhere.
+fn androidPaths(text: string) throws -> [string] {
+  let reports: [PlatformReport] = try json.decode(text)
+  let android = reports.find(r => r.platform == "android") else { throw Error("缺少 Android 环境报告") }
+  if !android.ready {
+    let missing = android.checks.filter(c => !c.ok && !c.optional)
+    throw Error(missing.map(c => "{c.name}  {c.fix}").joined(separator: "\n"))
+  }
+  let sdk = android.checks.find(c => c.name.contains("SDK") && c.ok)?.detail ?? ""
+  let java = android.checks.find(c => c.name == "Java" && c.ok)?.detail ?? ""
+  if sdk.isEmpty() || java.isEmpty() { throw Error("无法定位 Android SDK 或 JDK") }
+  let base = fs.join([sdk, "build-tools"])
+  let tools = try fs.readDir(base)
+  let versions = tools.filter(t => t.isDir && fs.exists(fs.join([t.path, "aapt2"]))).map(t => t.name)
+  let version = semver.maxSatisfying(versions, "*") else { throw Error("请安装 Android SDK Build-Tools") }
+  return [sdk, java, fs.join([base, version])]
+}
+
+let minSdk = 29
+let targetSdk = 36
+let storagePermission = regex.must(r"android\.permission\.((READ|WRITE|MANAGE)_EXTERNAL_STORAGE|READ_MEDIA_AUDIO)\b")
+let maximumSdk = regex.must(r"maxSdkVersion='(\d+)'")
+
+fn verifyManifest(text: string) throws {
+  let lines = text.lines()
+  for (field, expected) in ["minSdkVersion": minSdk, "targetSdkVersion": targetSdk] {
+    if !lines.contains("{field}:'{expected}'") {
+      let actual = lines.find(line => line.hasPrefix(field + ":")) ?? "未找到"
+      throw Error("{field} 应为 {expected}，实际为 {actual}")
+    }
+  }
+  for line in lines {
+    if !line.hasPrefix("uses-") || !line.contains("permission") || !storagePermission.matches(line) { continue }
+    let limit = maximumSdk.findSubmatch(line)?.get(1)?.toInt() ?? minSdk
+    if limit >= minSdk { throw Error("存储权限覆盖了支持的 Android 版本，{line}") }
+  }
+}

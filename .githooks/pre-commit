@@ -1,0 +1,21 @@
+#!/bin/bash
+# Read the exact staged blobs. Neither a partial staging nor the working copy is changed.
+set -euo pipefail
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/nnam-format.XXXXXXXX")
+trap 'rm -r -- "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+git diff --cached --name-only -z --diff-filter=ACMR -- '*.asuka' > "$tmp/files"
+status=0
+while IFS= read -r -d '' path; do
+  git cat-file blob ":$path" > "$tmp/staged"
+  if ! asuka fmt < "$tmp/staged" > "$tmp/formatted" ||
+     ! cmp -s "$tmp/staged" "$tmp/formatted"; then
+    printf '暂存内容未通过格式检查  %s\n' "$path" >&2
+    status=1
+  fi
+done < "$tmp/files"
+if [ "$status" -ne 0 ]; then
+  echo '请用 asuka fmt -w 格式化后重新确认暂存内容。' >&2
+fi
+exit "$status"

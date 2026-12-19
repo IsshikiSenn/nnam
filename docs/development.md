@@ -1,6 +1,33 @@
 # 开发指南
 
-环境要求见[快速开始](../README.zh.md#快速开始)。编辑 `.asuka` 文件前运行 `asuka guide`，遇到诊断时用 `asuka explain <code>` 查询。Asuka 按包运行测试，在仓库根目录分别运行[应用和 `converter` 包的检查与测试](../README.zh.md#开发和构建)。日常迭代可复用 `asuka test` 的成功结果缓存。完整回归加 `--no-cache`，确保重新执行文件 I/O 和排他发布等用例。
+环境要求见[快速开始](../README.zh.md#快速开始)。仓库脚本使用系统 Shell、Git 和 Asuka。编辑 `.asuka` 文件前运行 `asuka guide`，遇到诊断时用 `asuka explain <code>` 查询。
+
+## 自动检查与 Git hooks
+
+在项目根目录运行 [`scripts/check`](../scripts/check)。日常检查复用应用和转换包的测试缓存，`--full` 会给每个测试命令加上 `--no-cache`。
+
+| 命令 | 范围 |
+| --- | --- |
+| `./scripts/check` | 全目标类型检查，运行默认 iOS、Android 和 macOS 的应用与转换包测试，以及仓库工具测试 |
+| `./scripts/check android` | Android 类型检查和两个包的测试 |
+| `./scripts/check mac` | macOS 类型检查和两个包的测试 |
+| `./scripts/check --full` | 完整回归。也可以组合成 `./scripts/check android --full` |
+
+每次检查还会验证项目内的 Asuka 格式、Markdown 本地文件和标题链接，包括尚未提交的新文件，跳过 Git 忽略的临时材料。格式有差异时用 `asuka fmt -w <文件>` 修复。汇总按目标分别计数，同一个跨平台用例在不同目标各计一次。失败时可复制输出中的命令单独复现。原生界面测试和 APK 构建单独执行。
+
+首次克隆后，先用 `git config --get core.hooksPath` 查看已有配置。没有自定义 hooks 时，可为当前仓库启用两个检查。
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+- [pre-commit](../.githooks/pre-commit) 读取暂存区的 Asuka 文件。它不会改写工作区或重新暂存文件。部分暂存时，格式化后请重新确认所选改动。
+- [commit-msg](../.githooks/commit-msg) 检查[标题、范围和正文前的空行](commits.md)。类型是否符合改动、是否需要标注破坏性变更由审查确认。
+- 如需恢复 Git 默认设置，执行 `git config --local --unset core.hooksPath`。若原来用过其他 hooks，请恢复原配置。
+
+Shell 入口确定检查范围，独立的 [Asuka 工具包](../scripts/tools) 解析测试结果、Markdown 链接和 Android 清单。可单独运行 `./scripts/check-links` 检查文档，或运行 `asuka test -t mac --no-cache scripts/tools` 验证工具。工具测试会在临时 Git 仓库里检查 hooks，使用样例验证 APK 规则。由于 Shell 文件不参与 Asuka 测试缓存判断，工具测试始终禁用缓存。
+
+[GitHub Actions](../.github/workflows/check.yml) 在推送和 Pull Request 时使用 macOS 运行 `./scripts/check --full`。这一步不连接手机，也不需要 Android SDK 或发布签名。
 
 ## 回归测试
 
@@ -29,23 +56,32 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 
 修改界面时，可用 `asuka dev -t mac` 检查工作区。将窗口缩到 320 点宽，分别查看导入、曲目和批量结果，确认底部按钮换行后仍可操作，长文件名和反馈可滚动查看。用 Tab 检查底部按钮的焦点轮廓，用空格、回车和文件菜单验证操作，拖入 NCM 文件确认导入区高亮和提示。在系统浅色、深色和减少动态效果设置下分别检查工作区。
 
-### Android 音乐库
+## Android 音乐库
 
-默认的 `asuka test` 按 iOS 目标编译。分别运行以下命令，覆盖 Android 以及桌面专用的文件选择和拖放用例。
+| 目的 | 命令 |
+| --- | --- |
+| 测试宿主中的 Android 回归 | `./scripts/check android --full` |
+| 临时签名构建和清单检查 | [`./scripts/verify-android`](../scripts/verify-android) |
+| 真机调试 | `./scripts/android dev`，可加 `-d <设备序列号>` |
+| 使用本地发布签名构建 APK | `./scripts/android build --apk` |
 
-```sh
-asuka check -t android --json
-asuka test -t android --json --no-cache
-asuka test -t android --json --no-cache converter
-asuka test -t mac --json --no-cache
-asuka test -t mac --json --no-cache converter
-```
+`scripts/verify-android` 通过 `asuka doctor -t android --json` 定位 SDK、NDK 和 JDK。它在临时目录复制构建输入，创建一次性签名，调用相同的 [Android 构建入口](../scripts/android)，再通过 SDK Build-Tools 的 `apksigner` 和 `aapt2` 核验签名与清单。最低 API 必须为 29，目标 API 为 36。旧存储权限只能覆盖 API 28 及以下，支持范围内不应申请全盘存储或读取其他应用音频的权限。成功和失败退出都会清理临时目录。脚本不安装应用，不更改项目签名配置或现有 `dist/`。首次构建可能下载工具链依赖。
 
-从根目录使用 `./scripts/android dev` 启动，也可加 `-d <设备序列号>`。更新平台依赖后先退出原开发会话再启动。准备好本地发布签名配置后，用 `./scripts/android build --apk` 打包。脚本只为当前命令设置最低 API 29。用 Android SDK 的 `aapt2 dump badging dist/nnam.apk` 验证 `minSdkVersion`。不要提交签名文件或口令。
+使用项目的 Android 入口可将最低 API 限定为 29，直接执行 `asuka dev -t android` 会绕过该设置。更新平台依赖后先退出原开发会话再启动。升级 Asuka 时请重新核对 Android 宿主的 Gradle 属性和目标 API。不要提交签名文件或口令。
+
+### Asuka 平台差异
+
+- 默认 `asuka test` 以 iOS 为目标。带 `_android_test.asuka` 和 `_desktop_test.asuka` 后缀的用例需要对应目标。Asuka 按包运行测试。
+- 0.3.3 仍会检查 `@target` 分支内引用的名字。在平台专用文件里提供同名入口，例如 [Android](../music_android.asuka) 和[桌面](../music_desktop.asuka) 的 `exportBindings()`。
+- worker 方法内部不能等待异步平台调用。让 worker 完成本地写入，由外层异步函数等待系统保存，见 [`exportMusic`](../converter/music_export.asuka)。
+- Android 文件选择器返回缓存副本，系统「打开方式」可能指向原件。只清理能确认属于本次选择的副本。
+- Android 不支持 `dialog.save` 和 `dialog.chooseFolder`。`dialog.fake()` 可以模拟两者成功，因此测试还需断言没有请求这些对话框。
+
+### 设备验收
 
 自动化测试将音乐库调用替换为可控的保存函数。在 Android 10 和 Android 16 上核对播放器可见性、标签、封面、重名处理和低空间重试。中断后确认已保存的歌曲仍在，重启不会自动重复导出。测试宿主不能验证系统文件选择器和 MediaStore 的真实行为。
 
-### 样本核对
+## 样本核对
 
 选取有权处理的 NCM 与对应的参考 FLAC，用批量导出保存到新文件名。对参考和导出文件分别运行以下命令，比较歌名、歌手、专辑，以及压缩音频和 JPEG 封面的 SHA-256。样本应带有内嵌 JPEG 封面。
 

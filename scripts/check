@@ -1,0 +1,35 @@
+#!/bin/sh
+# Only the fixed options below become Asuka arguments. No shell evaluation of command strings.
+set -eu
+cd "$(dirname "$0")/.."
+
+usage() {
+  echo 'usage: ./scripts/check [android|mac] [--full]'
+  echo '默认检查全部目标，--full 禁用测试缓存。'
+}
+
+target=''
+cache=''
+for arg in "$@"; do
+  case "$arg" in
+    --full) cache=' --no-cache' ;;
+    android|mac)
+      if [ -n "$target" ]; then usage >&2; exit 2; fi
+      target=$arg ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+
+# The default test target is iOS. Always test both the app and its converter package.
+set -- "check --json${target:+ -t $target}"
+for platform in ${target:-ios android mac}; do
+  tests='test --json'
+  if [ "$platform" != ios ]; then tests="$tests -t $platform"; fi
+  set -- "$@" "$tests$cache" "$tests$cache converter"
+done
+# Asuka's test cache does not track changes to the Shell scripts the tools exercise.
+if [ -z "$target" ]; then
+  set -- "$@" "check --json scripts/tools" "test --json -t mac --no-cache scripts/tools"
+fi
+exec asuka run scripts/tools -- check "$@"

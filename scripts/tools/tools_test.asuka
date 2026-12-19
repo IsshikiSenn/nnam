@@ -1,0 +1,178 @@
+import platform/command
+import platform/fs
+import platform/os
+import platform/random
+
+// Keep the real checkout out of Git's environment, including any inherited index.
+struct Sandbox {
+  root: string
+
+  fn path(name: string) -> string = fs.join([root, name])
+
+  async fn run(program: string, args: [string] = [], extras: [string: string] = [:], ok: bool = true) throws -> string {
+    var env = os.environ().filter((k, _) => !k.hasPrefix("GIT_"))
+    for (key, value) in extras { env[key] = value }
+    let result = try await command.run(program, args, cwd: root, env: env, clearEnv: true)
+    let output = result.text() + result.errorText()
+    if result.ok() != ok { throw Error("{program} ({result.code}) {output}") }
+    return output
+  }
+
+  async fn initialize() throws {
+    try fs.mkdirAll(root)
+    try await run("git", ["init", "-q"])
+    let hooks = try fs.abs(".githooks")
+    try await run("git", ["config", "--local", "core.hooksPath", hooks])
+  }
+
+  fn install(name: string) throws {
+    try fs.mkdirAll(path("scripts"))
+    try fs.copy("scripts/{name}", to: path("scripts/{name}"))
+    try fs.chmod(path("scripts/{name}"), mode: 0o755)
+    try fs.symlink(try fs.abs("scripts/tools"), at: path("scripts/tools"))
+  }
+}
+
+fn sandbox() -> Sandbox = Sandbox(root: fs.join([fs.tempDir(), "nnam tools {random.uuid()}"]))
+
+test "pre-commit checks the staged blob without updating the index or working copy" {
+  let repo = sandbox()
+  defer { try? fs.removeAll(repo.root) }
+  try await repo.initialize()
+  let name = "a file.asuka"
+  let clean = "let n = 1\n"
+  let dirty = "let n=1\n"
+  for (staged, working) in [(dirty, clean), (clean, dirty)] {
+    try fs.writeText(repo.path(name), text: staged)
+    try await repo.run("git", ["add", "--", name])
+    try fs.writeText(repo.path(name), text: working)
+    try await repo.run("git", ["hook", "run", "pre-commit"], ok: staged == clean)
+    expect(try fs.readText(repo.path(name)) == working)
+    expect(try await repo.run("git", ["show", ":{name}"]) == staged)
+  }
+}
+
+test "commit-msg checks the title, scope and blank line before the body" {
+  let repo = sandbox()
+  defer { try? fs.removeAll(repo.root) }
+  try await repo.initialize()
+  let examples = [
+    "docs: document the checks": true,
+    "feat(batch)!: 改变返回值\n\nBREAKING CHANGE: updated format": true,
+    "fix(workspace): preserve input\n# editor note": true,
+    "fix(bad): wrong scope": false,
+    "fix:missing space": false,
+    "fix:   ": false,
+    "title only": false,
+    "ci: run tests\nmissing blank": false,
+  ]
+  for (message, valid) in examples {
+    try fs.writeText(repo.path("message"), text: message + "\n")
+    try await repo.run("git", ["hook", "run", "commit-msg", "--", "message"], ok: valid)
+  }
+}
+
+test "links check local headings and images, ignoring examples and external URLs" {
+  let repo = sandbox()
+  defer { try? fs.removeAll(repo.root) }
+  try await repo.initialize()
+  try repo.install("check-links")
+  let readme = repo.path("README.md")
+  try fs.writeText(readme, text: "# 本地 标题\n[OK](#本地-标题)\n[web](https://example.com)\n```\n[ignored](absent)\n```\n")
+  try await repo.run("./scripts/check-links")
+  try fs.writeText(repo.path(".gitignore"), text: "notes.md\n")
+  try fs.writeText(repo.path("notes.md"), text: "")
+  try fs.writeText(readme, text: "[broken](#missing)\n<img src=\"bad.png\">\n[private](notes.md)\n")
+  let output = try await repo.run("./scripts/check-links", ok: false)
+  for text in ["#missing", "bad.png", "notes.md"] { expect(output.contains(text)) }
+}
+
+test "APK checks reject wrong SDK versions and storage permissions on supported devices" {
+  let sdk = "minSdkVersion:'29'\ntargetSdkVersion:'36'\n"
+  let storage = "uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE'"
+  try verifyManifest(sdk + storage + " maxSdkVersion='28'")
+  for bad in [sdk.replace("29", "24"), sdk.replace("36", "35"), "", sdk + storage,
+    sdk + storage + " maxSdkVersion='29'", sdk + "uses-permission: name='android.permission.MANAGE_EXTERNAL_STORAGE'"] {
+    var rejected = false
+    do { try verifyManifest(bad) } catch { rejected = true }
+    expect(rejected)
+  }
+}
+
+test "check catches fmt listings, failed tests and missing results even on a zero exit" {
+  let repo = sandbox()
+  defer { try? fs.removeAll(repo.root) }
+  try await repo.initialize()
+  try repo.install("check")
+  try fs.writeText(repo.path("app.asuka"), text: "let n = 1\n")
+  let cli = (try await repo.run("sh", ["-c", "command -v asuka"])).trim()
+  // Run the real reporter, but supply controlled output for the commands it checks.
+  let wrapper = """
+    #!/bin/sh
+    case "$1" in
+      run) exec "$CLI" "$@" ;;
+      fmt) if [ -n "$FORMAT_ERROR" ]; then echo app.asuka; fi ;;
+      test) echo "$TEST_RESULT" ;;
+    esac
+    """
+  try fs.writeText(repo.path("asuka"), text: wrapper)
+  try fs.chmod(repo.path("asuka"), mode: 0o755)
+  var env = ["CLI": cli, "PATH": repo.root + ":" + (os.env("PATH") ?? ""),
+    "FORMAT_ERROR": "1", "TEST_RESULT": r#"{"test":"sample","ok":true}"#]
+  let format = try await repo.run("./scripts/check", ["android"], extras: env, ok: false)
+  expect(format.contains("app.asuka"))
+  env["FORMAT_ERROR"] = ""
+  env["TEST_RESULT"] = r#"{"test":"sample","ok":false,"message":"simulated failure"}"#
+  let failure = try await repo.run("./scripts/check", ["android", "--full"], extras: env, ok: false)
+  expect(failure.contains("simulated failure"))
+  expect(failure.contains("--no-cache converter"))
+  env["TEST_RESULT"] = ""
+  let empty = try await repo.run("./scripts/check", extras: env, ok: false)
+  expect(empty.contains("没有收到测试结果"))
+}
+
+test "Android verification removes the temporary key on failure without touching existing outputs" {
+  let repo = sandbox()
+  defer { try? fs.removeAll(repo.root) }
+  try await repo.initialize()
+  try repo.install("verify-android")
+  for dir in ["assets", "converter", "dist", "tmp", "jdk/bin", "sdk/build-tools/36.0.0"] {
+    try fs.mkdirAll(repo.path(dir))
+  }
+  try fs.writeText(repo.path("app.asuka"), text: "")
+  try fs.writeText(repo.path("asuka.toml"), text: "original config")
+  try fs.writeText(repo.path("dist/nnam.apk"), text: "original apk")
+  let cli = (try await repo.run("sh", ["-c", "command -v asuka"])).trim()
+  let executables = [
+    "asuka": r"""
+      #!/bin/sh
+      if [ "$1" = doctor ]; then
+        printf '[{"platform":"android","ready":true,"checks":[{"name":"SDK","ok":true,"detail":"%s/sdk"},{"name":"Java","ok":true,"detail":"%s/jdk"}]}]\n' "$PWD" "$PWD"
+      else
+        exec "$CLI" "$@"
+      fi
+      """,
+    "jdk/bin/keytool": r"""
+      #!/bin/sh
+      echo temporary > "$ASUKA_KEYSTORE"
+      """,
+    "sdk/build-tools/36.0.0/aapt2": "#!/bin/sh\nexit 1\n",
+    "sdk/build-tools/36.0.0/apksigner": "#!/bin/sh\nexit 1\n",
+    "scripts/android": r"""
+      #!/bin/sh
+      test -s "$ASUKA_KEYSTORE" || exit 1
+      echo simulated-build-failure >&2
+      exit 17
+      """,
+  ]
+  for (file, contents) in executables {
+    try fs.writeText(repo.path(file), text: contents)
+    try fs.chmod(repo.path(file), mode: 0o755)
+  }
+  let env = ["CLI": cli, "TMPDIR": repo.path("tmp"), "PATH": repo.root + ":" + (os.env("PATH") ?? "")]
+  let output = try await repo.run("./scripts/verify-android", extras: env, ok: false)
+  expect(output.contains("simulated-build-failure"))
+  expect((try fs.readDir(repo.path("tmp"))).isEmpty())
+  expect(try fs.readText(repo.path("asuka.toml")) == "original config")
+  expect(try fs.readText(repo.path("dist/nnam.apk")) == "original apk")
+}

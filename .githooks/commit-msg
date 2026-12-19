@@ -1,0 +1,22 @@
+#!/bin/bash
+set -euo pipefail
+
+clean=$(git stripspace --strip-comments < "$1")
+{
+  IFS= read -r title
+  IFS= read -r second || second=''
+} <<< "$clean"
+
+if [[ "$title" == 'Merge '* && -f "$(git rev-parse --git-path MERGE_HEAD)" ]]; then
+  exit 0
+fi
+pattern='^[A-Za-z][A-Za-z0-9-]*(\((workspace|converter|batch|asuka)\))?!?: [^[:space:]].*$'
+if ! [[ "$title" =~ $pattern ]]; then
+  echo '提交标题应为 <type>[(scope)][!]: <description>，可选范围见 docs/commits.md' >&2
+  echo '示例  fix(workspace): keep the selected track' >&2
+  exit 1
+fi
+if [[ -n "$second" ]]; then
+  echo '提交标题和正文之间请留一个空行，详见 docs/commits.md' >&2
+  exit 1
+fi

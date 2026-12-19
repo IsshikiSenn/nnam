@@ -1,0 +1,23 @@
+import platform/os
+
+async fn main() {
+  var args = os.args()
+  do {
+    match args.popFirst() ?? "" {
+      "check" => { if !try await check(args) { os.exit(1) } }
+      "links" => { if !try checkLinks(try await projectFiles()) { os.exit(1) } }
+      "android-sdk" => {
+        let paths = try androidPaths(os.readAll().string())
+        for path in paths { print(path) }
+      }
+      "manifest" => {
+        try verifyManifest(os.readAll().string())
+        print("APK 检查通过  minSdk={minSdk}  targetSdk={targetSdk}  存储权限符合要求")
+      }
+      _ => throw Error("请通过 scripts/check、scripts/check-links 或 scripts/verify-android 运行")
+    }
+  } catch error {
+    eprint(error.message)
+    os.exit(1)
+  }
+}

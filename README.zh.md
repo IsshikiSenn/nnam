@@ -54,10 +54,11 @@ asuka doctor -t android
 
 ## 开发和构建
 
+自动检查使用 Asuka、Git 和 macOS 自带的 Shell 工具。Git hooks 的启用方式和分平台命令见[开发指南](docs/development.md#自动检查与-git-hooks)。Android 验证需要 SDK、NDK 和 JDK，使用临时签名构建 APK，无需连接手机或准备发布密钥。
+
 ```sh
-asuka check --json
-asuka test --json --no-cache
-asuka test --json --no-cache converter
+./scripts/check --full
+./scripts/verify-android
 asuka test --gui -t mac
 asuka build -t mac
 ```

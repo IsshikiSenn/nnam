@@ -197,8 +197,7 @@ private fn skipId3Padding(source: AudioSource, from: int, limit: int) throws -> 
 }
 
 private fn writeMp3Tags(source: AudioSource, version: int, originalFrames: [Id3Frame],
-  tags: [string: string], cover: NcmCover?, destination: StreamOutput,
-) throws {
+  tags: [string: string], cover: NcmCover?, destination: StreamOutput) throws {
   var frames: [Id3Frame] = []
   for frame in originalFrames {
     var replace = false

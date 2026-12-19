@@ -1,0 +1,118 @@
+import platform/clock
+import platform/command
+import platform/fs
+import platform/os
+import std/json
+
+// Use Git's file set for both checks so ignored scratch files stay outside the project.
+async fn projectFiles() throws -> [string] {
+  let files = try await command.run("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], check: true)
+  return files.text().split("\u{0}").filter(path => !path.isEmpty() && fs.exists(path))
+}
+
+async fn formatted(files: [string]) throws -> bool {
+  let sources = files.filter(path => path.hasSuffix(".asuka")).map(path => "./{path}")
+  if sources.isEmpty() { throw Error("未找到 Asuka 源文件") }
+  let result = try await command.run("asuka", ["fmt", "-l"] + sources)
+  if !result.errorText().isEmpty() { eprint(result.errorText()) }
+  // Asuka 0.3.3 also exits zero when it lists files.
+  if !result.text().trim().isEmpty() {
+    eprint("请用 asuka fmt -w 格式化以下文件\n{result.text().trimEnd()}")
+    return false
+  }
+  return result.ok()
+}
+
+struct Report {
+  passed: int = 0
+  failed: int = 0
+  errors: [string] = []
+
+  mut fn record(line: string) {
+    let row = try? json.parse(line) else {
+      errors.push(line)
+      return
+    }
+    if let name = row.get("test")?.asString() {
+      if row.get("ok")?.asBool() == true {
+        passed += 1
+      } else {
+        failed += 1
+        let pos = row.get("pos")?.asString() ?? ""
+        let message = row.get("message")?.asString() ?? ""
+        errors.push("{pos} {name}  {message}")
+      }
+    } else if let code = row.get("code")?.asString() {
+      let file = row.get("file")?.asString() ?? ""
+      let number = row.get("range")?.get("start")?.get("line")?.asInt() ?? 0
+      let message = row.get("message")?.asString() ?? ""
+      let targets = row.get("targets")?.asArray()?.compactMap(value => value.asString()) ?? []
+      let help = row.get("help")?.asString() ?? ""
+      let details = ["{file}:{number} [{code}] {message}", targets.joined(separator: ", "), help]
+        .filter(s => !s.isEmpty()).joined(separator: "\n")
+      if row.get("severity")?.asString() == "error" { errors.push(details) } else { eprint(details) }
+    } else if let output = row.get("output")?.asString() {
+      eprint(output)
+    } else {
+      errors.push("无法识别的 Asuka 输出  {line}")
+    }
+  }
+}
+
+fn reportFor(result: command.Output, tests: bool) -> Report {
+  var report = Report()
+  for line in result.text().lines() {
+    if !line.isEmpty() { report.record(line) }
+  }
+  if !result.ok() { report.errors.push("Asuka 退出码 {result.code}") }
+  if tests && report.passed + report.failed == 0 { report.errors.push("没有收到测试结果") }
+  return report
+}
+
+fn elapsed(since: Duration) -> string = "{(clock.monotonic() - since).seconds():.2f}s"
+
+async fn check(plans: [string]) throws -> bool {
+  let start = clock.monotonic()
+  var problems: [string] = []
+  var passed = 0
+  var failed = 0
+  let show = (label: string, success: bool, since: Duration) => {
+    let status = if success { "通过" } else { "失败" }
+    if !success { problems.push(label) }
+    print("{status}  {label}  {elapsed(since)}")
+  }
+
+  let files = try await projectFiles()
+  show("Asuka 格式", try await formatted(files), start)
+  let linksStart = clock.monotonic()
+  show("Markdown 本地链接", try checkLinks(files), linksStart)
+
+  for plan in plans {
+    let since = clock.monotonic()
+    let args = plan.fields()
+    let tests = args.first() == "test"
+    if !tests && args.first() != "check" { throw Error("检查命令无效") }
+    let target = if let i = args.index(a => a == "-t") {
+      args.get(i + 1) ?? ""
+    } else if tests { "ios" } else { "全部目标" }
+    let packageName = match args.last() ?? "" {
+      "converter" => "converter"
+      "scripts/tools" => "scripts/tools"
+      _ => "app"
+    }
+    let result = try await command.run("asuka", args)
+    if !result.errorText().isEmpty() { eprint(result.errorText()) }
+    let report = reportFor(result, tests: tests)
+    passed += report.passed
+    failed += report.failed
+    for problem in report.errors { eprint(problem) }
+    if !report.errors.isEmpty() { eprint("复现命令  asuka {plan}") }
+    let label = if tests {
+      "{target} / {packageName}  {report.passed} 通过，{report.failed} 失败"
+    } else if packageName == "scripts/tools" { "工具类型检查" } else { "类型检查 {target}" }
+    show(label, report.errors.isEmpty(), since)
+  }
+  print("按目标累计  {passed} 通过，{failed} 失败，用时 {elapsed(start)}")
+  if !problems.isEmpty() { eprint("未通过  " + problems.joined(separator: "、")) }
+  return problems.isEmpty()
+}

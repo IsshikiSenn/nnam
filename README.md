@@ -53,10 +53,11 @@ nnam supports FLAC and CBR or VBR MP3 with standard MPEG bitrates inside NCM fil
 
 ## Development and build
 
+The checks use Asuka, Git and the shell tools included with macOS. See the [developer guide](docs/development.md#自动检查与-git-hooks) for setting up Git hooks and running individual targets. The Android verification command needs the Android SDK, NDK and JDK. It builds a disposable APK without a phone or release credentials.
+
 ```sh
-asuka check --json
-asuka test --json --no-cache
-asuka test --json --no-cache converter
+./scripts/check --full
+./scripts/verify-android
 asuka test --gui -t mac
 asuka build -t mac
 ```
