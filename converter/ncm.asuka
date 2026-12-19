@@ -251,7 +251,7 @@ pub worker NcmConverter {
   pub fn stageMusic(input: MusicInput, stage: MusicStage) throws -> PreparedAudio {
     let directory = stage.directory()
     try fs.mkdirAll(directory) catch {
-      throw NcmError.outputFailed(reason: "无法创建暂存目录，请检查手机剩余空间")
+      throw NcmError.outputFailed(reason: "无法创建暂存目录，请尝试清理手机空间后重试")
     }
     if let .batch(path) = input { try open(path) }
     let source = currentPath else { throw NcmError.inputUnavailable }
@@ -268,7 +268,7 @@ pub worker NcmConverter {
       .mp3(_) => "audio/mpeg"
     }
     var result = try exportAudio(path) catch NcmError.outputFailed(_) {
-      throw NcmError.outputFailed(reason: "写入暂存音频失败，请检查手机剩余空间")
+      throw NcmError.outputFailed(reason: "写入暂存音频失败，请尝试清理手机空间后重试")
     }
     if let .batch(_) = input {
       if track.metadataIssue == .missing { result.warnings.push(NcmMetadataIssue.missing.message()) }

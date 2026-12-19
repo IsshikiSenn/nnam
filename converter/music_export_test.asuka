@@ -143,7 +143,7 @@ test "Music export reports staging failure without calling the library" {
   })
   let .failed(reason) = results[0].outcome else { throw Error("Expected local failure") }
   expect(saves == 0)
-  expect(reason.contains("暂存") && reason.contains("剩余空间"))
+  expect(reason.contains("暂存") && reason.contains("清理手机空间后重试"))
   expect(!reason.contains(fs.cacheDir()))
 }
 
