@@ -1,0 +1,232 @@
+import platform/dialog
+import platform/fs
+import platform/random
+import std/encoding
+
+test "Android single export uses the music library and releases the staged file" {
+  let root = fs.join([fs.tempDir(), "nnam-single-{random.uuid()}"])
+  try fs.mkdirAll(root)
+  defer { try? fs.removeAll(root) }
+  let input = fs.join([root, "song.NCM"])
+  try fs.write(input, data: try encoding.hexDecode(singleFrameNcmHex))
+  let dialogs = dialog.fake()
+  dialogs.opens = [input]
+  var staged = ""
+  let bindings = ExportBindings(save: request => {
+    staged = request.path
+    expect(request.folder == "nnam")
+    expect(request.name == "song.mp3")
+    expect(request.mime == "audio/mpeg")
+    let frame = try encoding.hexDecode("ffe318c0" + "00".repeat(68))
+    expect(try fs.read(request.path) == frame)
+    return "content://media/external/audio/media/4321"
+  })
+  let screen = mount(ConverterScreen(bindings: bindings))
+  screen.tap("选择 NCM 文件…")
+  await screen.idle()
+  screen.tap("导出 MP3")
+  await screen.idle()
+  screen.expect("已保存到 Music/nnam/")
+  screen.expect("song.NCM")
+  screen.expectNo("已导出 4321")
+  expect(!staged.isEmpty() && !fs.exists(fs.dir(staged)))
+  expect(dialogs.shown == ["open 选择 NCM 文件"])
+}
+
+test "Android failed save keeps the selected track and can publish a new copy" {
+  let root = fs.join([fs.tempDir(), "nnam-resave-{random.uuid()}"])
+  try fs.mkdirAll(root)
+  defer { try? fs.removeAll(root) }
+  let input = fs.join([root, "other.ncm"])
+  try fs.write(input, data: try encoding.hexDecode(singleFrameNcmHex))
+  var attempts: [string] = []
+  let screen = mount(ConverterScreen(bindings: ExportBindings(save: request => {
+    attempts.push(request.path)
+    if attempts.count() == 1 { throw Error("storage full") }
+    return "content://media/external/audio/media/418"
+  })))
+  screen.openURL("file://{input}")
+  await screen.idle()
+  screen.tap("导出 MP3")
+  await screen.idle()
+  screen.expect("未能保存到音乐库：storage full")
+  screen.expect("请检查手机剩余空间后重试。")
+  screen.expectNo("已保存到 Music/nnam/")
+  expect(!fs.exists(fs.dir(attempts[0])))
+  screen.tap("导出 MP3")
+  await screen.idle()
+  screen.expect("已保存到 Music/nnam/")
+  expect(attempts.count() == 2 && attempts[0] != attempts[1])
+  expect(fs.exists(input))
+}
+
+test "Android mixed batch preserves successes and only retries the failed song" {
+  let root = fs.join([fs.tempDir(), "nnam-mixed-{random.uuid()}"])
+  defer { try? fs.removeAll(root) }
+  let paths = ["a/song.ncm", "b/song.NCM", "cover.jpg"].map(name => fs.join([root, name]))
+  for path in paths {
+    try fs.mkdirAll(fs.dir(path))
+    try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+  }
+  let dialogs = dialog.fake()
+  dialogs.opens = paths
+  var attempts: [string] = []
+  let screen = mount(ConverterScreen(bindings: ExportBindings(save: request => {
+    attempts.push(request.path)
+    if attempts.count() == 2 { throw Error("storage full") }
+    return "content://media/audio/{attempts.count()}"
+  })))
+  screen.openURL("file://{paths[0]}")
+  await screen.idle()
+  screen.tap("批量导出…")
+  await screen.idle()
+  screen.expect("批量导出完成，成功 1 个，失败 2 个")
+  screen.expect("导出失败：未能保存到音乐库：storage full")
+  screen.expect("请选择 .ncm 文件")
+  expect(attempts.count() == 2)
+  screen.tap("重试失败项")
+  await screen.idle()
+  screen.expect("批量导出完成，成功 2 个，失败 1 个")
+  screen.expectNo("重试失败项")
+  screen.expect("请选择 .ncm 文件")
+  expect(screen.texts().count(t => t == "已保存到 Music/nnam/") == 2)
+  expect(screen.texts().count(t => t == "源文件未提供歌曲信息") == 2)
+  expect(attempts.count() == 3)
+  expect(dialogs.shown == ["open 选择要批量导出的 NCM 文件"])
+  for path in attempts { expect(!fs.exists(fs.dir(path))) }
+  screen.tap("返回曲目")
+  screen.expect("song.ncm")
+  screen.expect("导出 MP3")
+}
+
+test "Android all failed batch with an evicted input has no empty retry round" {
+  let root = fs.join([fs.tempDir(), "nnam-evicted-{random.uuid()}"])
+  try fs.mkdirAll(root)
+  defer { try? fs.removeAll(root) }
+  let input = fs.join([root, "lost.ncm"])
+  try fs.write(input, data: try encoding.hexDecode(singleFrameNcmHex))
+  let dialogs = dialog.fake()
+  dialogs.opens = [input]
+  let screen = mount(ConverterScreen(bindings: ExportBindings(save: request => { throw Error("full") })))
+  screen.tap("批量导出…")
+  await screen.idle()
+  screen.expect("批量导出完成，成功 0 个，失败 1 个")
+  screen.expect("重试失败项")
+  try fs.remove(input)
+  screen.tap("重试失败项")
+  await screen.idle()
+  screen.expect("批量导出完成，成功 0 个，失败 1 个")
+  screen.expect("文件已不可用，请重新选择")
+  screen.expectNo("重试失败项")
+  screen.expectNo("正在批量导出")
+  expect(!screen.disabled("选择 NCM 文件…"))
+}
+
+test "Android import advertises the music folder, ignores drag and keeps the track after a wrong selection" {
+  let root = fs.join([fs.tempDir(), "nnam-pick-{random.uuid()}"])
+  try fs.mkdirAll(root)
+  defer { try? fs.removeAll(root) }
+  let input = fs.join([root, "preview.ncm"])
+  try fs.write(input, data: try encoding.hexDecode(singleFrameNcmHex))
+  let dialogs = dialog.fake()
+  let dragging = mount(WorkspaceContent(WorkspaceFlow(), true), provide: WorkspaceTheme(dark: false))
+  dragging.expectNo("松开以导入 NCM 文件")
+  let screen = mount(ConverterScreen())
+  screen.expect("选择 NCM 文件")
+  screen.expect("保存到 Music/nnam/")
+  screen.expectNo("拖入 NCM 文件")
+  dialogs.opens = [input]
+  screen.tap("选择 NCM 文件…")
+  await screen.idle()
+  screen.expect("保存到 Music/nnam/")
+  dialogs.opens = []
+  screen.tap("批量导出…")
+  await screen.idle()
+  screen.expect("preview.ncm")
+  dialogs.opens = ["photo.jpg"]
+  screen.tap("选择 NCM 文件…")
+  await screen.idle()
+  screen.expect("请选择 .ncm 文件")
+  screen.expect("preview.ncm")
+  screen.expect("导出 MP3")
+}
+
+test "Android releases only picked copies after the last track or retry drops them" {
+  let directory = fs.join([fs.cacheDir(), "asuka-files", random.uuid()])
+  try fs.mkdirAll(directory)
+  defer { try? fs.removeAll(directory) }
+  let track = fs.join([directory, "track.ncm"])
+  let failed = fs.join([directory, "failed.ncm"])
+  let done = fs.join([directory, "done.ncm"])
+  let original = fs.join([directory, "original.ncm"])
+  let frame = try encoding.hexDecode(singleFrameNcmHex)
+  for p in [track, failed, done, original] { try fs.write(p, data: frame) }
+  let dialogs = dialog.fake()
+  let screen = mount(ConverterScreen(bindings: ExportBindings(save: request => {
+    if request.name == "failed.mp3" { throw Error("full") }
+    return "content://media/audio/10"
+  })))
+  dialogs.opens = [track]
+  screen.tap("选择 NCM 文件…")
+  await screen.idle()
+  dialogs.opens = [done, failed]
+  screen.tap("批量导出…")
+  await screen.idle()
+  screen.expect("批量导出完成，成功 1 个，失败 1 个")
+  expect(fs.exists(track) && fs.exists(failed))
+  expect(!fs.exists(done))
+  screen.tap("返回曲目")
+  await screen.idle()
+  expect(!fs.exists(failed) && fs.exists(track))
+  screen.openURL("file://{original}")
+  await screen.idle()
+  screen.expect("original.ncm")
+  expect(!fs.exists(track) && fs.exists(original))
+}
+
+test "Android single export asks to reselect a missing source before saving" {
+  let input = fs.join([fs.tempDir(), "missing-{random.uuid()}.ncm"])
+  try fs.write(input, data: try encoding.hexDecode(singleFrameNcmHex))
+  defer { try? fs.remove(input) }
+  var published = false
+  let screen = mount(ConverterScreen(bindings: ExportBindings(save: request => {
+    published = true
+    return "content://media/audio/3"
+  })))
+  screen.openURL("file://{input}")
+  await screen.idle()
+  try fs.remove(input)
+  screen.tap("导出 MP3")
+  await screen.idle()
+  screen.expect("文件已不可用，请重新选择")
+  expect(!published)
+}
+
+test "Android one-item batch waits for publication and a retry does not expose the cache path" {
+  let root = fs.join([fs.tempDir(), "nnam-wait-{random.uuid()}"])
+  try fs.mkdirAll(root)
+  defer { try? fs.removeAll(root) }
+  let input = fs.join([root, "retry.ncm"])
+  try fs.write(input, data: try encoding.hexDecode(singleFrameNcmHex))
+  let dialogs = dialog.fake()
+  dialogs.opens = [input]
+  var attempts = 0
+  let screen = mount(ConverterScreen(bindings: ExportBindings(save: request => {
+    attempts += 1
+    await sleep(1s)
+    if attempts == 1 { throw Error("no file at {request.path}") }
+    return "content://media/audio/14"
+  })))
+  screen.tap("批量导出…")
+  await sleep(50ms)
+  screen.expect("已处理 0 / 1 个文件")
+  screen.expectNo("已保存到 Music/nnam/")
+  await screen.idle()
+  screen.expect("批量导出完成，成功 0 个，失败 1 个")
+  expect(!screen.texts().any(t => t.contains("nnam-exports")))
+  screen.tap("重试失败项")
+  await screen.idle()
+  screen.expect("批量导出完成，成功 1 个，失败 0 个")
+  screen.expectNo("重试失败项")
+  expect(attempts == 2)
+}

@@ -2,11 +2,17 @@ import platform/accessibility
 import platform/dialog
 import platform/fs
 import platform/shell
-import ./converter.{NcmConverter, NcmError, exportNcmBatch}
+import ./converter.{MusicRequest, NcmConverter, NcmError, exportMusic, exportMusicBatch, exportNcmBatch, musicRun}
+
+let musicFolder = "nnam"
+
+struct ExportBindings {
+  save: (async fn(MusicRequest) throws -> string)? = none
+}
 
 let ncmFilters = [dialog.Filter(name: "网易云音乐", extensions: ["ncm"])]
 
-component ConverterScreen {
+component ConverterScreen(bindings: ExportBindings = exportBindings()) {
   provide WorkspaceTheme(dark: environment().dark)
 
   let converter = NcmConverter()
@@ -19,6 +25,14 @@ component ConverterScreen {
     accessibility.announce(([feedback.message] + feedback.details).joined(separator: "。"))
   }
 
+  async fn releasePicked() {
+    if @target == .android {
+      let items = flow.page.batchResult()?.items ?? []
+      let needed = items.filter(item => item.outcome.retryable()).map(item => item.input)
+      await converter.releasePicked(needed)
+    }
+  }
+
   async fn runOperation(recovery: string, perform: async fn() throws -> WorkspaceOperationResult) {
     var finished = false
     defer { if !finished { flow.finishOperation(.cancelled) } }
@@ -27,6 +41,7 @@ component ConverterScreen {
     }
     finished = true
     if let feedback = flow.finishOperation(result) { announceFeedback(feedback) }
+    await releasePicked()
   }
 
   async fn readInput(path: string) throws -> WorkspaceOperationResult {
@@ -39,17 +54,29 @@ component ConverterScreen {
     await runOperation("请选择可读取的 NCM 文件后重试。", perform: () => {
       let paths = try await dialog.open(title: "选择 NCM 文件", filters: ncmFilters)
       let path = paths.first() else { return .cancelled }
+      if @target == .android { await converter.rememberPicked(paths) }
+      if @target == .android && fs.ext(path).lower() != ".ncm" {
+        return .failed(message: "请选择 .ncm 文件", recovery: "")
+      }
       return try await readInput(path)
     })
   }
 
   async fn exportFile() {
     let input = flow.beginSaving() else { return }
-    await runOperation("请检查源文件仍可读取，并选择有写入权限且空间充足的保存位置。", perform: () => {
+    let recovery = if @target == .android { "请检查手机剩余空间后重试。" } else {
+      "请检查源文件仍可读取，并选择有写入权限且空间充足的保存位置。"
+    }
+    await runOperation(recovery, perform: () => {
       let stem = input.name.trimSuffix(fs.ext(input.name))
       let name = "{stem}.{input.format}"
-      let filters = [dialog.Filter(name: input.format.upper(), extensions: [input.format])]
       do {
+        if @target == .android {
+          let save = bindings.save else { return .failed(message: "音乐库不可用", recovery: "") }
+          flow.beginExport()
+          return .exported(try await exportMusic(converter, input: .current(name), folder: musicFolder, save: save))
+        }
+        let filters = [dialog.Filter(name: input.format.upper(), extensions: [input.format])]
         let path = try await dialog.save(name: name, title: "导出音频", filters: filters) else { return .cancelled }
         flow.beginExport()
         return .exported(try await converter.exportAudio(path))
@@ -60,20 +87,36 @@ component ConverterScreen {
   }
 
   async fn exportPaths(paths: [string]) throws -> WorkspaceOperationResult {
+    if @target == .android {
+      flow.beginBatch(total: paths.count())
+      return await runBatch(paths, target: .music(musicFolder))
+    }
     let folder = try await dialog.chooseFolder(title: "选择批量导出目录") else { return .cancelled }
     flow.beginBatch(total: paths.count())
-    return await runBatch(paths, folder: folder)
+    return await runBatch(paths, target: .folder(folder))
   }
 
-  async fn runBatch(paths: [string], folder: string) -> WorkspaceOperationResult {
-    let results = await exportNcmBatch(paths, folder: folder, onProgress: event => { flow.updateBatch(event) })
-    return .batch(items: results, folder: folder)
+  async fn runBatch(paths: [string], target: BatchTarget) -> WorkspaceOperationResult {
+    let results = match target {
+      .folder(path) => await exportNcmBatch(paths, folder: path, onProgress: event => { flow.updateBatch(event) })
+      .music(folder) => {
+        let save = bindings.save else { return .failed(message: "音乐库不可用", recovery: "") }
+        await exportMusicBatch(paths, folder: folder, save: save, onProgress: event => { flow.updateBatch(event) })
+      }
+    }
+    return .batch(items: results, target: target)
   }
 
   async fn retryBatch() {
-    let retry = flow.beginBatchRetry() else { return }
-    await runOperation("请检查失败项的源文件和原导出目录后重试。", perform: () =>
-      await runBatch(retry.paths, folder: retry.folder))
+    if flow.isBusy() { return }
+    await runOperation("请检查失败项的源文件后重试。", perform: () => {
+      if let items = flow.beginRetryCheck() {
+        let checked = await converter.checkMusicInputs(items)
+        flow.finishRetryCheck(items: checked)
+      }
+      let retry = flow.beginBatchRetry() else { return .cancelled }
+      return await runBatch(retry.paths, target: retry.target)
+    })
   }
 
   async fn showDestination() {
@@ -91,9 +134,11 @@ component ConverterScreen {
 
   async fn chooseBatch() {
     if !flow.beginChoosing() { return }
-    await runOperation("请重新选择要导出的 NCM 文件和导出目录。", perform: () => {
+    let recovery = if @target == .android { "请重新选择要导出的 NCM 文件。" } else { "请重新选择要导出的 NCM 文件和导出目录。" }
+    await runOperation(recovery, perform: () => {
       let paths = try await dialog.open(title: "选择要批量导出的 NCM 文件", filters: ncmFilters, multiple: true)
       if paths.isEmpty() { return .cancelled }
+      if @target == .android { await converter.rememberPicked(paths) }
       return try await exportPaths(paths)
     })
   }
@@ -112,7 +157,7 @@ component ConverterScreen {
   }
 
   onOpenFiles(paths => {
-    if !flow.isBusy() {
+    if !flow.isBusy() && (@target != .android || paths.count() == 1) {
       incoming = paths
       openRequest += 1
     }
@@ -158,19 +203,30 @@ component ConverterScreen {
         on batch { await chooseBatch() }
         on save { await exportFile() }
         on reveal { await showDestination() }
-        on back { flow.leaveBatchResults() }
+        on back {
+          flow.leaveBatchResults()
+          await releasePicked()
+        }
         on retry { await retryBatch() }
       }
-      dropTypes: if busy { [] } else { ["*/*"] }
+      dropTypes: if @target == .android || busy { [] } else { ["*/*"] }
       on drop(drop) {
-        let paths = drop.items.map(item => item.path)
-        await openPaths(paths)
+        if @target != .android {
+          let paths = drop.items.map(item => item.path)
+          await openPaths(paths)
+        }
       }
     }
   }
 }
 
 app {
+  task() {
+    if @target == .android {
+      let cleanup = NcmConverter()
+      await cleanup.recoverMusicStages(active: musicRun)
+    }
+  }
   Window {
     title: "nnam"
     width: 600

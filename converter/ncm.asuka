@@ -1,4 +1,5 @@
 import platform/fs
+import platform/random
 import std/encoding
 
 let coreKey = "hzHRAmso5kInbaxW".bytes()
@@ -58,18 +59,25 @@ pub struct NcmSummary {
   hasCover: bool
 }
 
+pub enum PublishedAudio {
+  file(string)
+  music(uri: string, folder: string)
+}
+
 pub struct NcmExportResult {
-  destination: string
+  destination: PublishedAudio
   warnings: [string]
   inputByteCount: int = 0
 }
 
 pub enum NcmError: Error {
+  inputUnavailable
   sourceChanged
   invalidExtension(expected: string)
   outputFailed(reason: string)
 
   pub fn message() -> string = match self {
+    .inputUnavailable => "文件已不可用，请重新选择"
     .sourceChanged => "NCM 文件已被修改，请重新选择"
     .invalidExtension(expected) => "输出文件扩展名需要为 .{expected}"
     .outputFailed(reason) => reason
@@ -169,16 +177,96 @@ fn writeAudio(audio: NcmAudio, destination: string, mode: ExportPublicationMode)
   if audio.metadataIssue == .undecodable {
     warnings.push(NcmMetadataIssue.undecodable.message())
   }
-  return NcmExportResult(destination: savedPath, warnings: warnings + formatWarnings, inputByteCount: audio.source.fileByteCount())
+  return NcmExportResult(destination: .file(savedPath), warnings: warnings + formatWarnings, inputByteCount: audio.source.fileByteCount())
 }
 
 pub worker NcmConverter {
   var audio: NcmAudio? = none
+  var staging: string? = none
+  var currentPath: string? = none
+  var picked: [string] = []
+
+  // Only a document-picker result in the SDK's per-selection cache is ours.
+  // Paths from "Open with" may refer to originals, even on Android.
+  pub fn rememberPicked(paths: [string]) {
+    let root = fs.join([fs.cacheDir(), "asuka-files"])
+    for path in paths {
+      if fs.clean(path) == path && fs.dir(fs.dir(path)) == root {
+        picked.push(path)
+      }
+    }
+  }
+
+  pub fn releasePicked(needed: [string]) {
+    var keep: [string: bool] = [:]
+    for path in needed { keep[path] = true }
+    if let current = currentPath { keep[current] = true }
+    var retained: [string] = []
+    for path in picked {
+      if keep[path] == true {
+        retained.push(path)
+      } else {
+        try? fs.remove(path)
+        try? fs.remove(fs.dir(path))
+      }
+    }
+    picked = retained
+  }
+
+  fn available(path: string) -> bool {
+    let entry = try? fs.stat(path) else { return false }
+    return !entry.isDir
+  }
+
+  pub fn musicFailure(path: string, reason: string) -> NcmBatchOutcome {
+    return if available(path) { .failed(reason) } else { .needsReselection(NcmError.inputUnavailable.message()) }
+  }
+
+  pub fn checkMusicInputs(items: [NcmBatchResult]) -> [NcmBatchResult] {
+    return items.map(item => {
+      let .failed(reason) = item.outcome else { return item }
+      return NcmBatchResult(input: item.input, outcome: musicFailure(item.input, reason: reason))
+    })
+  }
+
+  pub fn recoverMusicStages(active: string) {
+    let jobs = try? fs.readDir(musicStagingRoot()) else { return }
+    for job in jobs {
+      if job.isDir && !job.isLink && job.name.hasPrefix("job-") && !job.name.hasPrefix("job-{active}-") {
+        try? fs.removeAll(job.path)
+      }
+    }
+  }
+
+  pub fn stageMusic(input: MusicInput, run: string) throws -> PreparedAudio {
+    let directory = fs.join([musicStagingRoot(), "job-{fs.base(run)}-{random.uuid()}"])
+    staging = directory
+    try fs.mkdirAll(directory) catch {
+      throw NcmError.outputFailed(reason: "无法创建暂存目录，请检查手机剩余空间")
+    }
+    let result = match input {
+      .current(name) => {
+        let path = currentPath else { throw NcmError.inputUnavailable }
+        if !available(path) { throw NcmError.inputUnavailable }
+        try exportAudio(fs.join([directory, fs.base(name)]))
+      }
+      .batch(path) => try convertInFolder(path, folder: directory)
+    }
+    let .file(path) = result.destination else { throw Error("无法生成暂存音频") }
+    return PreparedAudio(path: path, warnings: result.warnings, inputByteCount: result.inputByteCount)
+  }
+
+  pub fn releaseStage() {
+    if let directory = staging { try? fs.removeAll(directory) }
+    staging = none
+  }
 
   pub fn open(path: string) throws -> NcmSummary {
     audio = none
+    currentPath = none
     let parsed = try parseNcm(openNcmInput(path))
     audio = parsed
+    currentPath = path
     return NcmSummary(name: fs.base(path), format: parsed.format.fileExtension(),
       byteCount: parsed.source.count(), metadata: parsed.metadata,
       metadataWarning: parsed.metadataIssue?.message(), hasCover: parsed.cover != none)

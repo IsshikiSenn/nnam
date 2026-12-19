@@ -12,12 +12,17 @@ struct ExportFeedback {
   destination: ExportDestination? = none
 }
 
+enum BatchTarget {
+  folder(string)
+  music(string)
+}
+
 struct WorkspaceBatchResult {
   items: [NcmBatchResult]
-  folder: string
+  target: BatchTarget
   summary: ExportFeedback
 
-  fn hasFailures() -> bool = items.any(item => !item.outcome.succeeded())
+  fn canRetry() -> bool = items.any(item => item.outcome.retryable())
 }
 
 struct WorkspaceBatchRetry {
@@ -27,7 +32,7 @@ struct WorkspaceBatchRetry {
 
 struct WorkspaceBatchRequest {
   paths: [string]
-  folder: string
+  target: BatchTarget
 }
 
 enum WorkspacePage {
@@ -64,6 +69,7 @@ private enum WorkspaceOperation {
   reading
   exporting
   exportingBatch
+  checkingRetry
 }
 
 enum WorkspaceOpenRequest {
@@ -75,7 +81,7 @@ enum WorkspaceOpenRequest {
 enum WorkspaceOperationResult {
   read(NcmSummary)
   exported(NcmExportResult)
-  batch(items: [NcmBatchResult], folder: string)
+  batch(items: [NcmBatchResult], target: BatchTarget)
   failed(message: string, recovery: string)
   exportFailed(NcmError)
   cancelled
@@ -141,7 +147,7 @@ struct WorkspaceFlow {
         ExportFeedback(message: "已读取 {input.name}，可导出为 {input.format.upper()}")
       }
       .exported(export) => finishExport(export)
-      .batch(items, folder) => finishBatch(items, folder: folder)
+      .batch(items, target) => finishBatch(items, target: target)
       .failed(message, recovery) => failOperation(message, recovery: recovery)
       .exportFailed(error) => failExport(error)
       .cancelled => {
@@ -152,17 +158,20 @@ struct WorkspaceFlow {
   }
 
   private mut fn finishExport(result: NcmExportResult) -> ExportFeedback {
-    let report = ExportFeedback(message: "已导出 {fs.base(result.destination)}",
-      details: result.warnings, destination: .file(result.destination))
+    let report = match result.destination {
+      .file(path) => ExportFeedback(message: "已导出 {fs.base(path)}", details: result.warnings, destination: .file(path))
+      .music(_, folder) => ExportFeedback(message: "已保存到 Music/{folder}/", details: result.warnings)
+    }
     feedback = report
     return report
   }
 
   private mut fn failExport(error: NcmError) -> ExportFeedback {
     let recovery = match error {
+      .inputUnavailable => ""
       .sourceChanged => "请重新选择源 NCM 文件，等待曲目信息更新后再导出。"
       .invalidExtension(expected) => "请重新导出，并将文件名改为以 .{expected} 结尾。"
-      .outputFailed(_) => "请更换文件名或选择可写且空间充足的保存位置。"
+      .outputFailed(_) => if @target == .android { "请检查手机剩余空间后重试。" } else { "请更换文件名或选择可写且空间充足的保存位置。" }
     }
     return failOperation(error.message(), recovery: recovery)
   }
@@ -181,20 +190,36 @@ struct WorkspaceFlow {
     feedback = none
   }
 
+  mut fn beginRetryCheck() -> [NcmBatchResult]? {
+    if isBusy() { return none }
+    let previous = page.batchResult() else { return none }
+    let .music(_) = previous.target else { return none }
+    operation = .checkingRetry
+    return previous.items
+  }
+
+  mut fn finishRetryCheck(items: [NcmBatchResult]) {
+    if operation != .checkingRetry { return }
+    operation = none
+    let .batchResults(input, previous) = page else { return }
+    feedback = none
+    showBatch(input, items: items, target: previous.target)
+  }
+
   mut fn beginBatchRetry() -> WorkspaceBatchRequest? {
     if isBusy() { return none }
     let previous = page.batchResult() else { return none }
     var paths: [string] = []
     var indices: [int] = []
     for (index, item) in previous.items.enumerated() {
-      if !item.outcome.succeeded() {
+      if item.outcome.retryable() {
         paths.push(item.input)
         indices.push(index)
       }
     }
     if paths.isEmpty() { return none }
     beginBatch(total: paths.count(), retry: WorkspaceBatchRetry(previous: previous, indices: indices))
-    return WorkspaceBatchRequest(paths: paths, folder: previous.folder)
+    return WorkspaceBatchRequest(paths: paths, target: previous.target)
   }
 
   mut fn updateBatch(event: NcmBatchEvent) {
@@ -204,7 +229,7 @@ struct WorkspaceFlow {
     page = .batchProgress(retainedTrack: input, progress: progress, retry: retry)
   }
 
-  private mut fn finishBatch(roundItems: [NcmBatchResult], folder: string) -> ExportFeedback? {
+  private mut fn finishBatch(roundItems: [NcmBatchResult], target: BatchTarget) -> ExportFeedback? {
     let .batchProgress(input, _, retry) = page else { return none }
     var items = roundItems
     if let retry = retry {
@@ -212,12 +237,21 @@ struct WorkspaceFlow {
       // Each retry result corresponds to its input position, even for repeated paths.
       for (index, item) in roundItems.enumerated() { items[retry.indices[index]] = item }
     }
+    return showBatch(input, items: items, target: target)
+  }
+
+  private mut fn showBatch(input: NcmSummary?, items: [NcmBatchResult], target: BatchTarget) -> ExportFeedback {
     let succeeded = items.count(item => item.outcome.succeeded())
     let failed = items.count() - succeeded
+    let canRetry = items.any(item => item.outcome.retryable())
+    let destination: ExportDestination? = match target {
+      .folder(path) => if succeeded > 0 { .folder(path) } else { none }
+      .music(_) => none
+    }
     let summary = ExportFeedback(message: "批量导出完成，成功 {succeeded} 个，失败 {failed} 个",
-      details: if failed == 0 { [] } else { ["请查看失败原因，处理后可重试失败项。"] },
-      destination: if succeeded > 0 { .folder(folder) } else { none })
-    let result = WorkspaceBatchResult(items: items, folder: folder, summary: summary)
+      details: if !canRetry { [] } else { ["请查看失败原因，处理后可重试失败项。"] },
+      destination: destination)
+    let result = WorkspaceBatchResult(items: items, target: target, summary: summary)
     page = .batchResults(retainedTrack: input, result: result)
     return summary
   }

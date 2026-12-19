@@ -1,0 +1,12 @@
+#!/bin/sh
+# Asuka 0.3.3's Android host reads this Gradle property for both builds.
+set -eu
+
+case "${1-}" in
+  dev|build) command_name=$1; shift ;;
+  *) echo "usage: scripts/android dev|build [Asuka flags...]" >&2; exit 2 ;;
+esac
+
+cd "$(dirname "$0")/.."
+export ORG_GRADLE_PROJECT_asukaMinSdk=29
+exec asuka "$command_name" -t android "$@"

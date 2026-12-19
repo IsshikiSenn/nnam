@@ -4,7 +4,7 @@
 
 English · [简体中文](README.zh.md)
 
-nnam is a desktop tool for exporting NetEase Cloud Music NCM files, built with [Asuka](https://github.com/egoist/asuka). It decrypts `.ncm` files locally and exports their original FLAC or MP3 audio without re-encoding.
+nnam is a macOS and Android app for exporting NetEase Cloud Music NCM files, built with [Asuka](https://github.com/egoist/asuka). It decrypts `.ncm` files locally and exports their original FLAC or MP3 audio without re-encoding.
 
 <img src="assets/screenshots/import.png" alt="Light-mode nnam import screen showing the NCM drop area, file picker button, and batch export button" width="600">
 
@@ -13,19 +13,33 @@ nnam is an independent third-party tool with no affiliation with NetEase Cloud M
 ## Features
 
 - Preview the track title, artist, album, and audio format. Export available tags and embedded JPEG or PNG cover art.
-- Open files with the file picker, by dragging them from Finder, or with Finder’s **Open With** menu.
+- Select files with the system picker or **Open With**. On macOS you can also drag files from Finder.
+- On Android 10 and later, save tracks directly to `Music/nnam/` in the system music library.
 - Track batch exports in real time, preserve existing files in the destination, and see which files succeeded, failed, or had tag warnings.
 
 ## Quick start
 
-Running from source on macOS with Apple silicon requires Asuka 0.3.2 and the Xcode Command Line Tools. Install the command-line tools with `xcode-select --install`. Download or clone this repository, then run the following commands from its root.
+Running from source on macOS with Apple silicon requires Asuka 0.3.3 and the Xcode Command Line Tools. Install the command-line tools with `xcode-select --install`. Download or clone this repository, then run the following commands from its root.
 
 ```sh
-curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.2 sh
+curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.3 sh
 asuka dev
 ```
 
-## Usage
+## Android 10 and later
+
+Install Android Studio, the Android SDK and the NDK. After installing Asuka, enable USB debugging and connect the phone. From the project root, run the following commands. The second command also accepts `-d <serial>`.
+
+```sh
+asuka doctor -t android
+./scripts/android dev
+```
+
+Choose a file or open it with nnam to preview a track. Tap **导出 MP3** or **导出 FLAC** to save it. **批量导出…** starts immediately after selection. Both save to `Music/nnam/`. Android keeps existing files and handles duplicate names. Results show the source name and destination folder. Drag and drop is disabled on Android.
+
+Only files received from the picker count toward a batch. An invalid extension or a missing input requires a new selection. **重试失败项** reprocesses other failed items in the current session. A track counts as successful once the music library accepts it. Allow room for temporary copies. Interrupted batches do not resume after restarting the app.
+
+## macOS usage
 
 - **Single file.** Click **选择 NCM 文件…** (Open NCM File, ⌘O). Review the track details, then click **导出 FLAC…** or **导出 MP3…** (Export FLAC or MP3, ⌘S) and choose where to save the file. You can reveal the exported file in Finder.
 
@@ -51,7 +65,7 @@ macOS builds for Apple silicon produce an app, ZIP, and DMG in `dist/darwin-arm6
 
 ## Contributing
 
-Issues and pull requests are welcome. Bug reports should include your macOS and Asuka versions, steps to reproduce, and the full error message. Please only attach audio or cover art that you have permission to distribute. Before opening a pull request, run the relevant [regression tests](docs/development.md#回归测试) (Chinese).
+Issues and pull requests are welcome. Bug reports should include your OS and Asuka versions, steps to reproduce, and the full error message. Please only attach audio or cover art that you have permission to distribute. Before opening a pull request, run the relevant [regression tests](docs/development.md#回归测试) (Chinese).
 
 ## Acknowledgments
 

@@ -1,0 +1,46 @@
+import platform/fs
+import platform/random
+
+// Shared by every export in the running app, even across screen recreation.
+pub let musicRun = random.uuid()
+
+fn musicStagingRoot() -> string = fs.join([fs.cacheDir(), "nnam-exports"])
+
+pub enum MusicInput {
+  current(string)
+  batch(string)
+}
+
+pub struct PreparedAudio {
+  path: string
+  warnings: [string]
+  inputByteCount: int
+}
+
+pub struct MusicRequest {
+  path: string
+  name: string
+  mime: string
+  folder: string
+}
+
+pub async fn exportMusic(converter: NcmConverter, input: MusicInput, folder: string,
+  save: async fn(MusicRequest) throws -> string) throws -> NcmExportResult {
+  var copying = false
+  // A cancelled host call can still be reading its file. Reclaim it on the next cold start.
+  defer { if !copying { await converter.releaseStage() } }
+  let prepared = try await converter.stageMusic(input, run: musicRun)
+  let name = fs.base(prepared.path)
+  let mime = if fs.ext(name) == ".flac" { "audio/flac" } else { "audio/mpeg" }
+  copying = true
+  let uri = try await save(MusicRequest(path: prepared.path, name: name, mime: mime, folder: folder)) catch error {
+    copying = false
+    if error.message.contains(fs.dir(prepared.path)) || error.message.contains("content://") {
+      throw Error("未能保存到音乐库，请检查剩余空间后重试")
+    }
+    throw Error("未能保存到音乐库：{error.message}")
+  }
+  copying = false
+  return NcmExportResult(destination: .music(uri: uri, folder: folder),
+    warnings: prepared.warnings, inputByteCount: prepared.inputByteCount)
+}

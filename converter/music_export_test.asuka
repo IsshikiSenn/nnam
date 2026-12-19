@@ -1,0 +1,88 @@
+import platform/fs
+import platform/random
+import std/encoding
+
+test "Music export waits for the library, keeps same names separate and reports real formats" {
+  let root = fs.join([fs.tempDir(), "nnam-library-{random.uuid()}"])
+  defer { try? fs.removeAll(root) }
+  let paths = ["a/song.ncm", "b/song.NCM", "other.ncm"].map(name => fs.join([root, name]))
+  let flac = try encoding.hexDecode(threeFlacFrames)
+  for (i, path) in paths.enumerated() {
+    try fs.mkdirAll(fs.dir(path))
+    try fs.write(path, data: validationNcm(if i == 2 { flac } else { mpeg25Frame(i + 1) }))
+  }
+  var requests: [MusicRequest] = []
+  var finished: [int] = []
+  var saved: [int] = []
+  let results = await exportMusicBatch(paths, folder: "nnam", save: request => {
+    requests.push(request)
+    let contents = try fs.read(request.path)
+    let index = if contents == flac { 2 } else if contents == mpeg25Frame(1) { 0 } else { 1 }
+    await sleep(if index == 0 { 300ms } else { 50ms })
+    expect(fs.exists(request.path))
+    saved.push(index)
+    return "content://media/audio/{index}"
+  }, onProgress: event => {
+    if let .finished(index, _) = event {
+      expect(saved.contains(index))
+      finished.push(index)
+    }
+  })
+  expect(finished == [1, 2, 0])
+  expect(requests.map(r => r.mime).sorted() == ["audio/flac", "audio/mpeg", "audio/mpeg"])
+  expect(requests.map(r => r.name).sorted() == ["other.flac", "song.mp3", "song.mp3"])
+  expect(requests[0].path != requests[1].path)
+  for request in requests { expect(!fs.exists(fs.dir(request.path))) }
+  expect(results.map(r => r.input) == paths)
+  for (index, item) in results.enumerated() {
+    let .exported(result) = item.outcome else { throw Error("Expected published audio") }
+    expect(result.destination == .music(uri: "content://media/audio/{index}", folder: "nnam"))
+    expect(result.warnings == ["源文件未提供歌曲信息"])
+    expect(result.inputByteCount == (try fs.stat(item.input)).size)
+  }
+}
+
+test "Music export interruption keeps a possibly live copy until cold-start cleanup" {
+  let input = fs.join([fs.tempDir(), "interrupt-{random.uuid()}.ncm"])
+  try fs.write(input, data: validationNcm(mpeg25Frame(1)))
+  defer { try? fs.remove(input) }
+  var pending = ""
+  var completed = false
+  let result = try? await withTimeout(100ms) {
+    return await exportMusicBatch([input], folder: "nnam", save: request => {
+      pending = request.path
+      await sleep(1s)
+      return "content://media/audio/9"
+    }, onProgress: event => {
+      if let .finished(_, _) = event { completed = true }
+    })
+  }
+  expect(result == none && !completed)
+  expect(!pending.isEmpty() && fs.exists(pending))
+  let cleanup = NcmConverter()
+  await cleanup.recoverMusicStages(active: musicRun)
+  expect(fs.exists(pending))
+  await cleanup.recoverMusicStages(active: random.uuid())
+  expect(!fs.exists(fs.dir(pending)))
+  expect(fs.exists(input))
+}
+
+test "Music export never publishes invalid audio or retries an already published item on cleanup" {
+  let root = fs.join([fs.tempDir(), "nnam-partial-{random.uuid()}"])
+  try fs.mkdirAll(root)
+  defer { try? fs.removeAll(root) }
+  let broken = fs.join([root, "broken.ncm"])
+  let valid = fs.join([root, "good.ncm"])
+  try fs.write(broken, data: bytes())
+  try fs.write(valid, data: validationNcm(mpeg25Frame(3)))
+  var published: [string] = []
+  let results = await exportMusicBatch([broken, valid], folder: "nnam", save: request => {
+    published.push(request.name)
+    // The cache can disappear after the host has finished reading the file.
+    try fs.removeAll(fs.dir(request.path))
+    return "content://media/audio/23"
+  })
+  expect(published == ["good.mp3"])
+  expect(!results[0].outcome.succeeded())
+  expect(results[1].outcome.succeeded())
+}

@@ -12,7 +12,8 @@
 | 音频校验和标签 | [`audio_validation_test.asuka`](../converter/audio_validation_test.asuka) 覆盖音频边界与截断，并通过 worker 按字节检查带页脚的 ID3v2.4 原样保留、ID3v2.3 标题合并、损坏标签修复、FLAC 注释与图片迁移，以及压缩帧的完整性。测试也核对导出警告。[`music_metadata_test.asuka`](../converter/music_metadata_test.asuka) 覆盖歌手字段、重复 `artist` 的末值为 `null` 时清空歌手列表，以及 ID3v2.3 文本编码。 |
 | 流式 I/O 和文件发布 | [`stream_io_test.asuka`](../converter/stream_io_test.asuka) 覆盖带 ID3 的 MP3 从非零音频偏移开始解密、连续完整块和末尾短块、带预留空间的跨窗口封面，以及源文件变化、目标发布失败和 FLAC 标签写入中途失败。失败回归检查错误类型、已有导出文件和临时文件清理。 |
 | 批量调度 | [`batch_export_test.asuka`](../converter/batch_export_test.asuka) 用固定完成时刻覆盖采样阈值、旧档收尾和失败样本。通过异步派发和测试宿主的虚拟时间验证实际并发从两路升到四路、慢档回退、扩容后取消，以及进度与结果顺序。真实 worker 用例覆盖单项失败和重名发布。 |
-| 工作区流程 | [`app_test.asuka`](../app_test.asuka) 覆盖读取时拒绝新打开请求、读取完成后恢复导出、通过系统打开切换曲目、导入区的拖入提示、同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败，以及系统打开无效文件后仍可访问成功批次的导出目录。批量重试覆盖只处理失败项、原目录复用（含整批失败）、本轮进度、原顺序合并、重复路径、更新失败原因、异常退出恢复和全成功后隐藏入口。单曲导出还覆盖后缀错误、目标写入失败、源文件变更的恢复提示，以及重新导入后导出。 |
+| 工作区流程 | [`app_test.asuka`](../app_test.asuka) 和 [`app_desktop_test.asuka`](../app_desktop_test.asuka) 覆盖读取时拒绝新打开请求、读取完成后恢复导出、通过系统打开切换曲目、导入区的拖入提示、同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败，以及系统打开无效文件后仍可访问成功批次的导出目录。批量重试覆盖只处理失败项、原目录复用（含整批失败）、本轮进度、原顺序合并、重复路径、更新失败原因、异常退出恢复和全成功后隐藏入口。单曲导出还覆盖后缀错误、目标写入失败、源文件变更的恢复提示，以及重新导入后导出。 |
+| Android 音乐库 | [`app_android_test.asuka`](../app_android_test.asuka) 验证单曲、取消选曲、混合批量、重试前副本丢失、清理范围和进度。[`music_export_test.asuka`](../converter/music_export_test.asuka) 验证 MP3 和 FLAC 参数、同名并发、延迟发布、取消和暂存回收。 |
 
 在 macOS 上单独验证流式和批量导出时，可以按测试名称筛选。
 
@@ -24,9 +25,25 @@ asuka test -t mac --json --no-cache --run 'Batch export UI'
 asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 ```
 
-在 macOS 运行 `asuka test --gui -t mac` 会启动原生应用，执行 [`flows/import.flow`](../flows/import.flow)，确认初始导入提示可见且文件选择和批量导出按钮可用。
+在 macOS 运行 `asuka test --gui -t mac` 会启动原生应用，执行 [`flows/import.flow`](../flows/import.flow)，确认初始导入说明可见且文件选择和批量导出按钮可用。
 
 修改界面时，可用 `asuka dev -t mac` 检查工作区。将窗口缩到 320 点宽，分别查看导入、曲目和批量结果，确认底部按钮换行后仍可操作，长文件名和反馈可滚动查看。用 Tab 检查底部按钮的焦点轮廓，用空格、回车和文件菜单验证操作，拖入 NCM 文件确认导入区高亮和提示。在系统浅色、深色和减少动态效果设置下分别检查工作区。
+
+### Android 音乐库
+
+默认的 `asuka test` 按 iOS 目标编译。分别运行以下命令，覆盖 Android 以及桌面专用的文件选择和拖放用例。
+
+```sh
+asuka check -t android --json
+asuka test -t android --json --no-cache
+asuka test -t android --json --no-cache converter
+asuka test -t mac --json --no-cache
+asuka test -t mac --json --no-cache converter
+```
+
+从根目录使用 `./scripts/android dev` 启动，也可加 `-d <设备序列号>`。更新平台依赖后先退出原开发会话再启动。准备好本地发布签名配置后，用 `./scripts/android build --apk` 打包。脚本只为当前命令设置最低 API 29。用 Android SDK 的 `aapt2 dump badging dist/nnam.apk` 验证 `minSdkVersion`。不要提交签名文件或口令。
+
+自动化测试将音乐库调用替换为可控的保存函数。在 Android 10 和 Android 16 上核对播放器可见性、标签、封面、重名处理和低空间重试。中断后确认已保存的歌曲仍在，重启不会自动重复导出。测试宿主不能验证系统文件选择器和 MediaStore 的真实行为。
 
 ### 样本核对
 

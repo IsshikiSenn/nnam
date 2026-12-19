@@ -4,7 +4,7 @@
 
 [English](README.md) · 简体中文
 
-用 [Asuka](https://asuka.egoist.dev/zh/docs.md) 编写的网易云音乐 NCM 桌面导出工具。nnam 在本地解密 `.ncm` 文件，保留其中的 FLAC 或 MP3 压缩音频帧，无需重新编码。
+用 [Asuka](https://asuka.egoist.dev/zh/docs.md) 编写的网易云音乐 NCM 导出工具，支持 macOS 和 Android 10 及以上版本。nnam 在本地解密 `.ncm` 文件，保留其中的 FLAC 或 MP3 压缩音频帧，无需重新编码。
 
 <img src="assets/screenshots/import.png" alt="nnam 浅色导入页，显示 NCM 拖放区、文件选择和批量导出按钮" width="600">
 
@@ -13,19 +13,34 @@ nnam 是独立的第三方工具，与网易云音乐无关联。请尊重音乐
 ## 功能
 
 - 预览歌名、歌手、专辑和音频格式，导出时迁移可用标签及内嵌的 JPEG 或 PNG 封面。
-- 支持文件选择、Finder 拖放和「打开方式」。
+- 支持系统文件选择器和「打开方式」。macOS 还支持 Finder 拖放。
+- Android 将单曲和批量结果直接保存到系统音乐库的 `Music/nnam/`。
 - 批量导出显示实时进度，保留目标目录中的已有文件，并逐项报告成功、失败和标签警告。
 
 ## 快速开始
 
-在 macOS Apple Silicon 上从源码运行需要 Asuka 0.3.2 和 Xcode 命令行工具。可用 `xcode-select --install` 安装命令行工具。下载或克隆仓库后，在项目根目录运行以下命令。
+在 macOS Apple Silicon 上从源码运行需要 Asuka 0.3.3 和 Xcode 命令行工具。可用 `xcode-select --install` 安装命令行工具。下载或克隆仓库后，在项目根目录运行以下命令。
 
 ```sh
-curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.2 sh
+curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.3 sh
 asuka dev
 ```
 
-## 使用方法
+## Android 10 及以上
+
+安装 Asuka、Android Studio、Android SDK 和 NDK。打开手机的 USB 调试并连接电脑，在仓库根目录运行以下命令。连接多台设备时可在第二条命令后加 `-d <设备序列号>`。
+
+```sh
+asuka doctor -t android
+./scripts/android dev
+```
+
+- 通过「选择 NCM 文件…」或系统「打开方式」预览曲目，点击「导出 MP3」或「导出 FLAC」即可保存。Android 不接收拖放。
+- 「批量导出…」选完文件后直接开始。单曲和批量都保存到系统音乐库的 `Music/nnam/`。同名时保留原文件，由系统为新文件命名。结果页显示输入文件名和保存位置。
+- 只统计选择器成功交给应用的文件。系统保存成功后才计为导出成功。选错文件类型或输入副本已丢失时需重新选择，这些条目仍计为失败。「重试失败项」只重新转换其余失败项。
+- 请为选曲副本和暂存音频预留空间。批量任务只在本次运行内处理，应用重启后不会自动续传。
+
+## macOS 使用方法
 
 - **单文件。** 点击 **选择 NCM 文件…**（⌘O）。确认曲目信息后，点击 **导出 FLAC…** 或 **导出 MP3…**（⌘S）并选择保存位置。导出后可以在 Finder 中显示文件。
 
@@ -51,7 +66,7 @@ macOS Apple Silicon 构建在 `dist/darwin-arm64/` 下生成应用、ZIP 和 DMG
 
 ## 贡献
 
-欢迎提交 Issue 或 Pull Request。报告问题时请附上 macOS 和 Asuka 版本、复现步骤及完整错误信息。请勿在 Issue 或 Pull Request 中上传无权分发的音频或封面。提交代码前请运行与改动相关的[回归测试](docs/development.md#回归测试)。
+欢迎提交 Issue 或 Pull Request。报告问题时请附上操作系统和 Asuka 版本、复现步骤及完整错误信息。请勿在 Issue 或 Pull Request 中上传无权分发的音频或封面。提交代码前请运行与改动相关的[回归测试](docs/development.md#回归测试)。
 
 ## 致谢
 

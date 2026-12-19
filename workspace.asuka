@@ -45,14 +45,14 @@ component WorkspaceContent(flow: WorkspaceFlow, dragOver: bool) {
       padding: Edges(top: topInset, bottom: 24, start: 24, end: 24)
       gap: 16
 
-      if dragOver && flow.page != .importFiles {
+      if @target != .android && dragOver && flow.page != .importFiles {
         Text("松开以导入 NCM 文件")
       }
 
       match flow.page {
         .importFiles => {
           if activity.isEmpty() {
-            WorkspaceImport(dragOver)
+            WorkspaceImport(@target != .android && dragOver)
           }
         }
         .track(input) => TrackDetails(input)
@@ -92,7 +92,7 @@ component WorkspaceContent(flow: WorkspaceFlow, dragOver: bool) {
 
 component WorkspaceImport(dragOver: bool) {
   use theme: WorkspaceTheme
-  let title = if dragOver { "松开以导入 NCM 文件" } else { "拖入 NCM 文件" }
+  let title = if @target == .android { "选择 NCM 文件" } else if dragOver { "松开以导入 NCM 文件" } else { "拖入 NCM 文件" }
 
   Column {
     minHeight: importCardMinHeight
@@ -182,7 +182,7 @@ component WorkspaceActions(flow: WorkspaceFlow) {
   let format = track?.format.upper() ?? ""
   let returnLabel = flow.page.returnLabel()
   let destination = flow.destination()
-  let hasFailures = flow.page.batchResult()?.hasFailures() ?? false
+  let canRetry = flow.page.batchResult()?.canRetry() ?? false
 
   Column {
     View {
@@ -190,6 +190,13 @@ component WorkspaceActions(flow: WorkspaceFlow) {
       background: theme.border
     }
 
+    if @target == .android {
+      Text("保存到 Music/{musicFolder}/") {
+        padding: Edges(top: 10, start: 24, end: 24)
+        font: Font(size: 14)
+        color: theme.mutedForeground
+      }
+    }
     Row {
       padding: [workspaceToolbarInset, 24]
       gap: 8
@@ -224,25 +231,25 @@ component WorkspaceActions(flow: WorkspaceFlow) {
               on press { emit back }
             }
           }
-          if hasFailures {
+          if canRetry {
             WorkspaceButton("重试失败项") {
               primary: true
               disabled: busy
-              hint: "在原导出目录重试失败项"
+              hint: if @target == .android { "重新导出仍可读取的失败项" } else { "在原导出目录重试失败项" }
               on press { emit retry }
             }
           }
           if @target == .macOS {
             if let target = destination {
               WorkspaceButton(target.buttonTitle()) {
-                primary: returnLabel != none && !hasFailures
+                primary: returnLabel != none && !canRetry
                 disabled: busy
                 on press { emit reveal }
               }
             }
           }
           if track != none {
-            WorkspaceButton("导出 {format}…") {
+            WorkspaceButton(if @target == .android { "导出 {format}" } else { "导出 {format}…" }) {
               primary: true
               disabled: flow.exportableTrack() == none
               hint: if @target == .macOS { "导出 {format}（⌘S）" } else { "导出 {format}" }
@@ -349,7 +356,7 @@ component BatchProgressDetails(progress: BatchProgress) {
         for file in progress.active key file.index {
           Text(fs.base(file.path)) {
             selectable: true
-            tooltip: file.path
+            tooltip: if @target == .android { "" } else { file.path }
           }
         }
       }
@@ -363,19 +370,23 @@ component BatchReport(items: [NcmBatchResult]) {
     for (index, item) in items.enumerated() key (index, item.input) {
       Column {
         gap: 4
-        Text(fs.base(item.input)) {
+        Text(if @target == .android { "{index + 1} · {fs.base(item.input)}" } else { fs.base(item.input) }) {
           font: .headline
           selectable: true
-          tooltip: item.input
+          tooltip: if @target == .android { "" } else { item.input }
         }
         match item.outcome {
           .exported(result) => {
-            Text("已导出 {fs.base(result.destination)}") { selectable: true }
+            match result.destination {
+              .file(path) => Text("已导出 {fs.base(path)}") { selectable: true }
+              .music(_, folder) => Text("已保存到 Music/{folder}/") { selectable: true }
+            }
             for (warningIndex, warning) in result.warnings.enumerated() key warningIndex {
               Text(warning) { selectable: true }
             }
           }
           .failed(reason) => Text("导出失败：{reason}") { selectable: true }
+          .needsReselection(reason) => Text(reason) { selectable: true }
         }
       }
     }

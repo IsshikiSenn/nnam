@@ -1,0 +1,5 @@
+import platform/library
+
+fn exportBindings() -> ExportBindings = ExportBindings(save: request =>
+  try await library.save(request.path, collection: .music, name: request.name,
+    folder: request.folder, mime: request.mime))

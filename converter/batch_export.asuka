@@ -1,12 +1,19 @@
 import platform/clock
+import platform/fs
 
 pub enum NcmBatchOutcome {
   exported(NcmExportResult)
   failed(string)
+  needsReselection(string)
+
+  fn retryable() -> bool = match self {
+    .failed(_) => true
+    _ => false
+  }
 
   fn succeeded() -> bool = match self {
     .exported(_) => true
-    .failed(_) => false
+    _ => false
   }
 }
 
@@ -21,18 +28,32 @@ pub enum NcmBatchEvent {
 }
 
 pub async fn exportNcmBatch(paths: [string], folder: string,
-  onProgress: fn(NcmBatchEvent) = event => {},
-) -> [NcmBatchResult] {
+  onProgress: fn(NcmBatchEvent) = event => {}) -> [NcmBatchResult] {
   return await runNcmBatch(paths, convert: path => await exportNcmBatchItem(path, folder: folder),
     onProgress: onProgress)
 }
 
+pub async fn exportMusicBatch(paths: [string], folder: string,
+  save: async fn(MusicRequest) throws -> string,
+  onProgress: fn(NcmBatchEvent) = event => {}) -> [NcmBatchResult] {
+  return await runNcmBatch(paths, convert: path => {
+    if fs.ext(path).lower() != ".ncm" { return .needsReselection("请选择 .ncm 文件") }
+    let converter = NcmConverter()
+    do {
+      let result = try await exportMusic(converter, input: .batch(path), folder: folder, save: save)
+      return .exported(result)
+    } catch error {
+      // Android can evict the picker copy after the retry check.
+      return await converter.musicFailure(path, reason: error.message)
+    }
+  }, onProgress: onProgress)
+}
+
 async fn runNcmBatch(paths: [string], convert: async fn(string) -> NcmBatchOutcome,
-  onProgress: fn(NcmBatchEvent),
-) -> [NcmBatchResult] {
+  onProgress: fn(NcmBatchEvent)) -> [NcmBatchResult] {
   var scheduler = startBatchScheduler(paths, at: clock.monotonic())
 
-  // Both closures run on the main thread. Only conversion awaits the worker.
+  // Both closures run on the main thread. An item keeps its slot until publication finishes.
   let take: fn() -> BatchJob? = () => {
     let job = scheduler.take() else { return none }
     onProgress(.started(index: job.index, input: job.input))
@@ -48,8 +69,7 @@ async fn runNcmBatch(paths: [string], convert: async fn(string) -> NcmBatchOutco
 }
 
 async fn drainBatch(take: fn() -> BatchJob?, convert: async fn(string) -> NcmBatchOutcome,
-  complete: fn(BatchJob, NcmBatchOutcome) -> bool,
-) {
+  complete: fn(BatchJob, NcmBatchOutcome) -> bool) {
   while let job = take() {
     let outcome = await convert(job.input)
     if complete(job, outcome) {

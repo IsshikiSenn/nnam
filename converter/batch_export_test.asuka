@@ -11,7 +11,7 @@ test "Batch export reports starts and outcomes in processing order" {
     return if path == "broken.ncm" {
       .failed("无效文件")
     } else {
-      .exported(NcmExportResult(destination: "{path}.mp3", warnings: []))
+      .exported(NcmExportResult(destination: .file("{path}.mp3"), warnings: []))
     }
   }, onProgress: event => {
     match event {
@@ -34,7 +34,7 @@ fn batchTestPaths(count: int) -> [string] {
   return paths
 }
 
-let batchTestSuccess = NcmBatchOutcome.exported(NcmExportResult(destination: "track.mp3", warnings: [], inputByteCount: 1024))
+let batchTestSuccess = NcmBatchOutcome.exported(NcmExportResult(destination: .file("track.mp3"), warnings: [], inputByteCount: 1024))
 
 struct BatchDispatchStart {
   elapsed: Duration
@@ -222,11 +222,14 @@ test "Batch export keeps order, isolates failures, and publishes same names with
   let .exported(secondExport) = results[1].outcome else { throw Error("Second item failed") }
   let .failed(reason) = results[2].outcome else { throw Error("Broken item was accepted") }
   let .exported(flacExport) = results[3].outcome else { throw Error("Last item did not run") }
+  let .file(firstFile) = firstExport.destination else { throw Error("Expected a local file") }
+  let .file(secondFile) = secondExport.destination else { throw Error("Expected a local file") }
+  let .file(flacFile) = flacExport.destination else { throw Error("Expected a local file") }
   expect(reason == "请选择有效的 NCM 文件")
-  expect([fs.base(firstExport.destination), fs.base(secondExport.destination)].sorted() == ["song (3).mp3", "song (4).mp3"])
-  expect(try fs.read(firstExport.destination) == firstFrames)
-  expect(try fs.read(secondExport.destination) == secondFrames)
-  expect(try fs.read(flacExport.destination) == flacFrames)
+  expect([fs.base(firstFile), fs.base(secondFile)].sorted() == ["song (3).mp3", "song (4).mp3"])
+  expect(try fs.read(firstFile) == firstFrames)
+  expect(try fs.read(secondFile) == secondFrames)
+  expect(try fs.read(flacFile) == flacFrames)
   expect(try fs.read(existing) == "keep me".bytes())
   expect(try fs.stat(occupiedFolder).isDir)
   expect(firstExport.warnings == ["源文件未提供歌曲信息"])
