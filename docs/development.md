@@ -13,7 +13,7 @@
 | 流式 I/O 和文件发布 | [`stream_io_test.asuka`](../converter/stream_io_test.asuka) 覆盖带 ID3 的 MP3 从非零音频偏移开始解密、连续完整块和末尾短块、带预留空间的跨窗口封面，以及源文件变化、目标发布失败和 FLAC 标签写入中途失败。失败回归检查错误类型、已有导出文件和临时文件清理。 |
 | 批量调度 | [`batch_export_test.asuka`](../converter/batch_export_test.asuka) 用固定完成时刻覆盖采样阈值、旧档收尾和失败样本。通过异步派发和测试宿主的虚拟时间验证实际并发从两路升到四路、慢档回退、扩容后取消，以及进度与结果顺序。真实 worker 用例覆盖单项失败和重名发布。 |
 | 工作区流程 | [`app_test.asuka`](../app_test.asuka) 和 [`app_desktop_test.asuka`](../app_desktop_test.asuka) 覆盖读取时拒绝新打开请求、读取完成后恢复导出、通过系统打开切换曲目、导入区的拖入提示、同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败，以及系统打开无效文件后仍可访问成功批次的导出目录。批量重试覆盖只处理失败项、原目录复用（含整批失败）、本轮进度、原顺序合并、重复路径、更新失败原因、异常退出恢复和全成功后隐藏入口。单曲导出还覆盖后缀错误、目标写入失败、源文件变更的恢复提示，以及重新导入后导出。 |
-| Android 音乐库 | [`app_android_test.asuka`](../app_android_test.asuka) 验证单曲、取消选曲、混合批量、重试前副本丢失、清理范围和进度。[`music_export_test.asuka`](../converter/music_export_test.asuka) 验证 MP3 和 FLAC 参数、同名并发、延迟发布、取消和暂存回收。 |
+| Android 音乐库 | [`app_android_test.asuka`](../app_android_test.asuka) 验证单曲、取消选曲、混合批量、重试前副本丢失、清理范围和进度。[`music_export_test.asuka`](../converter/music_export_test.asuka) 验证 MP3 和 FLAC 参数、同名并发、超长文件名、延迟发布、取消、暂存写入失败与清理失败。 |
 
 在 macOS 上单独验证流式和批量导出时，可以按测试名称筛选。
 

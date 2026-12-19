@@ -1,5 +1,4 @@
 import platform/fs
-import platform/random
 import std/encoding
 
 let coreKey = "hzHRAmso5kInbaxW".bytes()
@@ -182,9 +181,8 @@ fn writeAudio(audio: NcmAudio, destination: string, mode: ExportPublicationMode)
 
 pub worker NcmConverter {
   var audio: NcmAudio? = none
-  var staging: string? = none
   var currentPath: string? = none
-  var picked: [string] = []
+  var picked: [string: int] = [:]
 
   // Only a document-picker result in the SDK's per-selection cache is ours.
   // Paths from "Open with" may refer to originals, even on Android.
@@ -192,25 +190,37 @@ pub worker NcmConverter {
     let root = fs.join([fs.cacheDir(), "asuka-files"])
     for path in paths {
       if fs.clean(path) == path && fs.dir(fs.dir(path)) == root {
-        picked.push(path)
+        picked[path] = (picked[path] ?? 0) + 1
       }
     }
   }
 
+  // Reconcile when a page changes. Every outstanding row holds a reference.
   pub fn releasePicked(needed: [string]) {
-    var keep: [string: bool] = [:]
-    for path in needed { keep[path] = true }
-    if let current = currentPath { keep[current] = true }
-    var retained: [string] = []
-    for path in picked {
-      if keep[path] == true {
-        retained.push(path)
-      } else {
-        try? fs.remove(path)
-        try? fs.remove(fs.dir(path))
+    var keep: [string: int] = [:]
+    for path in needed { keep[path] = (keep[path] ?? 0) + 1 }
+    for path in picked.keys() {
+      if let count = keep[path] {
+        picked[path] = count
+      } else if currentPath != path {
+        discardPicked(path)
       }
     }
-    picked = retained
+  }
+
+  pub fn finishPicked(path: string) {
+    let remaining = picked[path] else { return }
+    if remaining > 1 {
+      picked[path] = remaining - 1
+    } else if currentPath != path {
+      discardPicked(path)
+    }
+  }
+
+  fn discardPicked(path: string) {
+    picked.remove(path)
+    try? fs.remove(path)
+    try? fs.remove(fs.dir(path))
   }
 
   fn available(path: string) -> bool {
@@ -238,27 +248,37 @@ pub worker NcmConverter {
     }
   }
 
-  pub fn stageMusic(input: MusicInput, run: string) throws -> PreparedAudio {
-    let directory = fs.join([musicStagingRoot(), "job-{fs.base(run)}-{random.uuid()}"])
-    staging = directory
+  pub fn stageMusic(input: MusicInput, stage: MusicStage) throws -> PreparedAudio {
+    let directory = stage.directory()
     try fs.mkdirAll(directory) catch {
       throw NcmError.outputFailed(reason: "无法创建暂存目录，请检查手机剩余空间")
     }
-    let result = match input {
-      .current(name) => {
-        let path = currentPath else { throw NcmError.inputUnavailable }
-        if !available(path) { throw NcmError.inputUnavailable }
-        try exportAudio(fs.join([directory, fs.base(name)]))
-      }
-      .batch(path) => try convertInFolder(path, folder: directory)
+    if let .batch(path) = input { try open(path) }
+    let source = currentPath else { throw NcmError.inputUnavailable }
+    let track = audio else { throw NcmError.inputUnavailable }
+    if !available(source) { throw NcmError.inputUnavailable }
+
+    // MediaStore owns the final name. Keep local filenames short and independent of its limits.
+    let base = fs.base(source)
+    let stem = base.trimSuffix(fs.ext(base))
+    let ext = track.format.fileExtension()
+    let path = fs.join([directory, "audio.{ext}"])
+    let mime = match track.format {
+      .flac => "audio/flac"
+      .mp3(_) => "audio/mpeg"
     }
-    let .file(path) = result.destination else { throw Error("无法生成暂存音频") }
-    return PreparedAudio(path: path, warnings: result.warnings, inputByteCount: result.inputByteCount)
+    var result = try exportAudio(path) catch NcmError.outputFailed(_) {
+      throw NcmError.outputFailed(reason: "写入暂存音频失败，请检查手机剩余空间")
+    }
+    if let .batch(_) = input {
+      if track.metadataIssue == .missing { result.warnings.push(NcmMetadataIssue.missing.message()) }
+    }
+    return PreparedAudio(path: path, name: "{stem}.{ext}", mime: mime, warnings: result.warnings,
+      inputByteCount: result.inputByteCount)
   }
 
-  pub fn releaseStage() {
-    if let directory = staging { try? fs.removeAll(directory) }
-    staging = none
+  pub fn releaseStage(stage: MusicStage) {
+    try? fs.removeAll(stage.directory())
   }
 
   pub fn open(path: string) throws -> NcmSummary {

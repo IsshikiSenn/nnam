@@ -49,8 +49,7 @@ test "Android failed save keeps the selected track and can publish a new copy" {
   await screen.idle()
   screen.tap("导出 MP3")
   await screen.idle()
-  screen.expect("未能保存到音乐库：storage full")
-  screen.expect("请检查手机剩余空间后重试。")
+  screen.expect("未能保存到音乐库，请清理手机空间后重试")
   screen.expectNo("已保存到 Music/nnam/")
   expect(!fs.exists(fs.dir(attempts[0])))
   screen.tap("导出 MP3")
@@ -81,7 +80,7 @@ test "Android mixed batch preserves successes and only retries the failed song" 
   screen.tap("批量导出…")
   await screen.idle()
   screen.expect("批量导出完成，成功 1 个，失败 2 个")
-  screen.expect("导出失败：未能保存到音乐库：storage full")
+  screen.expect("导出失败：未能保存到音乐库，请清理手机空间后重试")
   screen.expect("请选择 .ncm 文件")
   expect(attempts.count() == 2)
   screen.tap("重试失败项")
@@ -229,4 +228,38 @@ test "Android one-item batch waits for publication and a retry does not expose t
   screen.expect("批量导出完成，成功 1 个，失败 0 个")
   screen.expectNo("重试失败项")
   expect(attempts == 2)
+}
+
+test "Android batch frees completed picker copies without dropping duplicate inputs" {
+  let root = fs.join([fs.cacheDir(), "asuka-files", random.uuid()])
+  try fs.mkdirAll(root)
+  defer { try? fs.removeAll(root) }
+  let fast = fs.join([root, "fast.ncm"])
+  let slow = fs.join([root, "slow.ncm"])
+  for path in [fast, slow] { try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex)) }
+  let dialogs = dialog.fake()
+  dialogs.opens = [fast, slow, slow]
+  var slowCount = 0
+  let screen = mount(ConverterScreen(bindings: ExportBindings(save: request => {
+    if request.name == "slow.mp3" {
+      slowCount += 1
+      await sleep(500ms)
+      expect(!fs.exists(fast))
+      expect(fs.exists(slow))
+    }
+    return "content://media/audio/10"
+  })))
+  screen.tap("批量导出…")
+  await screen.idle()
+  screen.expect("批量导出完成，成功 3 个，失败 0 个")
+  expect(slowCount == 2)
+  expect(!fs.exists(slow))
+}
+
+test "Android only accepts one file from Open With" {
+  var flow = WorkspaceFlow()
+  expect(flow.beginOpening(["a.ncm", "b.ncm"]) == none)
+  expect(!flow.isBusy())
+  let .single(path) = flow.beginOpening(["a.ncm"]) else { throw Error("Expected a preview") }
+  expect(path == "a.ncm")
 }

@@ -35,18 +35,25 @@ pub async fn exportNcmBatch(paths: [string], folder: string,
 
 pub async fn exportMusicBatch(paths: [string], folder: string,
   save: async fn(MusicRequest) throws -> string,
+  release: async fn(string) = path => {},
   onProgress: fn(NcmBatchEvent) = event => {}) -> [NcmBatchResult] {
   return await runNcmBatch(paths, convert: path => {
-    if fs.ext(path).lower() != ".ncm" { return .needsReselection("请选择 .ncm 文件") }
-    let converter = NcmConverter()
-    do {
-      let result = try await exportMusic(converter, input: .batch(path), folder: folder, save: save)
-      return .exported(result)
-    } catch error {
-      // Android can evict the picker copy after the retry check.
-      return await converter.musicFailure(path, reason: error.message)
-    }
+    let outcome = await exportMusicItem(path, folder: folder, save: save)
+    if !outcome.retryable() { await release(path) }
+    return outcome
   }, onProgress: onProgress)
+}
+
+async fn exportMusicItem(path: string, folder: string, save: async fn(MusicRequest) throws -> string) -> NcmBatchOutcome {
+  if fs.ext(path).lower() != ".ncm" { return .needsReselection("请选择 .ncm 文件") }
+  let converter = NcmConverter()
+  do {
+    let result = try await exportMusic(converter, input: .batch(path), folder: folder, save: save)
+    return .exported(result)
+  } catch error {
+    // Android can evict the picker copy after the retry check.
+    return await converter.musicFailure(path, reason: error.message)
+  }
 }
 
 async fn runNcmBatch(paths: [string], convert: async fn(string) -> NcmBatchOutcome,

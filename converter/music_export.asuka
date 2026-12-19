@@ -6,13 +6,22 @@ pub let musicRun = random.uuid()
 
 fn musicStagingRoot() -> string = fs.join([fs.cacheDir(), "nnam-exports"])
 
+// The caller owns this job even when two exports share one track worker.
+pub struct MusicStage {
+  private id: string
+
+  fn directory() -> string = fs.join([musicStagingRoot(), "job-{id}"])
+}
+
 pub enum MusicInput {
-  current(string)
+  current
   batch(string)
 }
 
 pub struct PreparedAudio {
   path: string
+  name: string
+  mime: string
   warnings: [string]
   inputByteCount: int
 }
@@ -26,17 +35,20 @@ pub struct MusicRequest {
 
 pub async fn exportMusic(converter: NcmConverter, input: MusicInput, folder: string,
   save: async fn(MusicRequest) throws -> string) throws -> NcmExportResult {
+  let stage = MusicStage(id: "{musicRun}-{random.uuid()}")
   var copying = false
   // A cancelled host call can still be reading its file. Reclaim it on the next cold start.
-  defer { if !copying { await converter.releaseStage() } }
-  let prepared = try await converter.stageMusic(input, run: musicRun)
-  let name = fs.base(prepared.path)
-  let mime = if fs.ext(name) == ".flac" { "audio/flac" } else { "audio/mpeg" }
+  defer { if !copying { await converter.releaseStage(stage) } }
+  let prepared = try await converter.stageMusic(input, stage: stage)
   copying = true
-  let uri = try await save(MusicRequest(path: prepared.path, name: name, mime: mime, folder: folder)) catch error {
+  let uri = try await save(MusicRequest(path: prepared.path, name: prepared.name, mime: prepared.mime, folder: folder)) catch error {
     copying = false
+    let reason = error.message.lower()
+    if reason.contains("enospc") || reason.contains("no space left") || reason.contains("storage full") {
+      throw NcmError.outputFailed(reason: "未能保存到音乐库，请清理手机空间后重试")
+    }
     if error.message.contains(fs.dir(prepared.path)) || error.message.contains("content://") {
-      throw Error("未能保存到音乐库，请检查剩余空间后重试")
+      throw NcmError.outputFailed(reason: "未能保存到音乐库，请检查剩余空间后重试")
     }
     throw Error("未能保存到音乐库：{error.message}")
   }

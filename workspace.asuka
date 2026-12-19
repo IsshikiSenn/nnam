@@ -182,7 +182,7 @@ component WorkspaceActions(flow: WorkspaceFlow) {
   let format = track?.format.upper() ?? ""
   let returnLabel = flow.page.returnLabel()
   let destination = flow.destination()
-  let canRetry = flow.page.batchResult()?.canRetry() ?? false
+  let canRetry = flow.page.batchResult()?.canRetry ?? false
 
   Column {
     View {
@@ -377,10 +377,7 @@ component BatchReport(items: [NcmBatchResult]) {
         }
         match item.outcome {
           .exported(result) => {
-            match result.destination {
-              .file(path) => Text("已导出 {fs.base(path)}") { selectable: true }
-              .music(_, folder) => Text("已保存到 Music/{folder}/") { selectable: true }
-            }
+            Text(exportFeedback(result).message) { selectable: true }
             for (warningIndex, warning) in result.warnings.enumerated() key warningIndex {
               Text(warning) { selectable: true }
             }

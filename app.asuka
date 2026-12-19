@@ -35,13 +35,15 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
 
   async fn runOperation(recovery: string, perform: async fn() throws -> WorkspaceOperationResult) {
     var finished = false
-    defer { if !finished { flow.finishOperation(.cancelled) } }
+    defer {
+      if !finished { flow.finishOperation(.cancelled) }
+      await releasePicked()
+    }
     let result: WorkspaceOperationResult = try await perform() catch error {
       .failed(message: error.message, recovery: recovery)
     }
     finished = true
     if let feedback = flow.finishOperation(result) { announceFeedback(feedback) }
-    await releasePicked()
   }
 
   async fn readInput(path: string) throws -> WorkspaceOperationResult {
@@ -55,9 +57,7 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
       let paths = try await dialog.open(title: "选择 NCM 文件", filters: ncmFilters)
       let path = paths.first() else { return .cancelled }
       if @target == .android { await converter.rememberPicked(paths) }
-      if @target == .android && fs.ext(path).lower() != ".ncm" {
-        return .failed(message: "请选择 .ncm 文件", recovery: "")
-      }
+      if let failure = flow.checkSelection(path) { return failure }
       return try await readInput(path)
     })
   }
@@ -68,14 +68,14 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
       "请检查源文件仍可读取，并选择有写入权限且空间充足的保存位置。"
     }
     await runOperation(recovery, perform: () => {
-      let stem = input.name.trimSuffix(fs.ext(input.name))
-      let name = "{stem}.{input.format}"
       do {
         if @target == .android {
           let save = bindings.save else { return .failed(message: "音乐库不可用", recovery: "") }
           flow.beginExport()
-          return .exported(try await exportMusic(converter, input: .current(name), folder: musicFolder, save: save))
+          return .exported(try await exportMusic(converter, input: .current, folder: musicFolder, save: save))
         }
+        let stem = input.name.trimSuffix(fs.ext(input.name))
+        let name = "{stem}.{input.format}"
         let filters = [dialog.Filter(name: input.format.upper(), extensions: [input.format])]
         let path = try await dialog.save(name: name, title: "导出音频", filters: filters) else { return .cancelled }
         flow.beginExport()
@@ -101,7 +101,10 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
       .folder(path) => await exportNcmBatch(paths, folder: path, onProgress: event => { flow.updateBatch(event) })
       .music(folder) => {
         let save = bindings.save else { return .failed(message: "音乐库不可用", recovery: "") }
-        await exportMusicBatch(paths, folder: folder, save: save, onProgress: event => { flow.updateBatch(event) })
+        await converter.releasePicked(paths)
+        await exportMusicBatch(paths, folder: folder, save: save,
+          release: path => await converter.finishPicked(path),
+          onProgress: event => { flow.updateBatch(event) })
       }
     }
     return .batch(items: results, target: target)
@@ -157,7 +160,7 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
   }
 
   onOpenFiles(paths => {
-    if !flow.isBusy() && (@target != .android || paths.count() == 1) {
+    if !flow.isBusy() {
       incoming = paths
       openRequest += 1
     }

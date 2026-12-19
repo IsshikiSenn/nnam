@@ -17,12 +17,16 @@ enum BatchTarget {
   music(string)
 }
 
+fn exportFeedback(result: NcmExportResult) -> ExportFeedback = match result.destination {
+  .file(path) => ExportFeedback(message: "已导出 {fs.base(path)}", details: result.warnings, destination: .file(path))
+  .music(_, folder) => ExportFeedback(message: "已保存到 Music/{folder}/", details: result.warnings)
+}
+
 struct WorkspaceBatchResult {
   items: [NcmBatchResult]
   target: BatchTarget
   summary: ExportFeedback
-
-  fn canRetry() -> bool = items.any(item => item.outcome.retryable())
+  canRetry: bool
 }
 
 struct WorkspaceBatchRetry {
@@ -119,8 +123,15 @@ struct WorkspaceFlow {
     return track
   }
 
+  fn checkSelection(path: string) -> WorkspaceOperationResult? {
+    if @target == .android && fs.ext(path).lower() != ".ncm" {
+      return .failed(message: "请选择 .ncm 文件", recovery: "")
+    }
+    return none
+  }
+
   mut fn beginOpening(paths: [string]) -> WorkspaceOpenRequest? {
-    if isBusy() { return none }
+    if isBusy() || (@target == .android && paths.count() != 1) { return none }
     if paths.isEmpty() || paths.any(path => fs.ext(path).lower() != ".ncm") {
       return .invalid(failOperation("请选择 .ncm 文件", recovery: ""))
     }
@@ -158,10 +169,7 @@ struct WorkspaceFlow {
   }
 
   private mut fn finishExport(result: NcmExportResult) -> ExportFeedback {
-    let report = match result.destination {
-      .file(path) => ExportFeedback(message: "已导出 {fs.base(path)}", details: result.warnings, destination: .file(path))
-      .music(_, folder) => ExportFeedback(message: "已保存到 Music/{folder}/", details: result.warnings)
-    }
+    let report = exportFeedback(result)
     feedback = report
     return report
   }
@@ -171,7 +179,7 @@ struct WorkspaceFlow {
       .inputUnavailable => ""
       .sourceChanged => "请重新选择源 NCM 文件，等待曲目信息更新后再导出。"
       .invalidExtension(expected) => "请重新导出，并将文件名改为以 .{expected} 结尾。"
-      .outputFailed(_) => if @target == .android { "请检查手机剩余空间后重试。" } else { "请更换文件名或选择可写且空间充足的保存位置。" }
+      .outputFailed(_) => if @target == .android { "" } else { "请更换文件名或选择可写且空间充足的保存位置。" }
     }
     return failOperation(error.message(), recovery: recovery)
   }
@@ -251,7 +259,7 @@ struct WorkspaceFlow {
     let summary = ExportFeedback(message: "批量导出完成，成功 {succeeded} 个，失败 {failed} 个",
       details: if !canRetry { [] } else { ["请查看失败原因，处理后可重试失败项。"] },
       destination: destination)
-    let result = WorkspaceBatchResult(items: items, target: target, summary: summary)
+    let result = WorkspaceBatchResult(items: items, target: target, summary: summary, canRetry: canRetry)
     page = .batchResults(retainedTrack: input, result: result)
     return summary
   }

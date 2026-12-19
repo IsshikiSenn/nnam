@@ -86,3 +86,86 @@ test "Music export never publishes invalid audio or retries an already published
   expect(!results[0].outcome.succeeded())
   expect(results[1].outcome.succeeded())
 }
+
+test "Music export gives concurrent saves on one track independent lifetimes" {
+  let input = fs.join([fs.tempDir(), "parallel-{random.uuid()}.ncm"])
+  try fs.write(input, data: validationNcm(mpeg25Frame(1)))
+  defer { try? fs.remove(input) }
+  let owner = NcmConverter()
+  let _ = try await owner.open(input)
+  var stages: [string] = []
+  let results = try await all([20ms, 100ms], delay => {
+    return try await exportMusic(owner, input: .current, folder: "nnam", save: request => {
+      stages.push(request.path)
+      await sleep(delay)
+      expect(fs.exists(request.path))
+      return "content://media/audio/9"
+    })
+  })
+  expect(results.count() == 2)
+  expect(stages.count() == 2)
+  expect(stages[0] != stages[1])
+  for path in stages { expect(!fs.exists(fs.dir(path))) }
+}
+
+test "Music export uses a short staging name even when a FLAC name exceeds the local limit" {
+  let root = fs.join([fs.tempDir(), "nnam-long-{random.uuid()}"])
+  try fs.mkdirAll(root)
+  defer { try? fs.removeAll(root) }
+  let stem = "x".repeat(251)
+  let input = fs.join([root, "{stem}.ncm"])
+  try fs.write(input, data: validationNcm(try encoding.hexDecode(threeFlacFrames)))
+  let owner = NcmConverter()
+  try await owner.open(input)
+  let result = try await exportMusic(owner, input: .current, folder: "nnam", save: request => {
+    expect(request.name == "{stem}.flac")
+    expect(request.mime == "audio/flac")
+    expect(fs.exists(request.path))
+    return "content://media/audio/12"
+  })
+  expect(result.destination == .music(uri: "content://media/audio/12", folder: "nnam"))
+}
+
+test "Music export reports staging failure without calling the library" {
+  let input = fs.join([fs.tempDir(), "stage-{random.uuid()}.ncm"])
+  try fs.write(input, data: validationNcm(mpeg25Frame(1)))
+  defer { try? fs.remove(input) }
+  let root = fs.join([fs.cacheDir(), "nnam-exports"])
+  try fs.mkdirAll(fs.cacheDir())
+  // Block creation in the fake host's cache without relying on disk space or permissions.
+  if fs.exists(root) { try fs.remove(root) }
+  try fs.write(root, data: bytes())
+  defer { try? fs.remove(root) }
+  var saves = 0
+  let results = await exportMusicBatch([input], folder: "nnam", save: request => {
+    saves += 1
+    return "content://media/audio/90"
+  })
+  let .failed(reason) = results[0].outcome else { throw Error("Expected local failure") }
+  expect(saves == 0)
+  expect(reason.contains("暂存") && reason.contains("剩余空间"))
+  expect(!reason.contains(fs.cacheDir()))
+}
+
+test "Music export retains success when the stage becomes inaccessible during cleanup" {
+  let input = fs.join([fs.tempDir(), "cleanup-{random.uuid()}.ncm"])
+  try fs.write(input, data: validationNcm(mpeg25Frame(1)))
+  defer { try? fs.remove(input) }
+  let root = fs.join([fs.cacheDir(), "nnam-exports"])
+  let displaced = fs.join([fs.cacheDir(), "displaced-{random.uuid()}"])
+  defer {
+    if fs.exists(displaced) {
+      try? fs.remove(root)
+      try? fs.rename(displaced, to: root)
+    }
+  }
+  let results = await exportMusicBatch([input], folder: "nnam", save: request => {
+    // Make the job's parent a file in this test host only. Cleanup fails even as root.
+    try fs.rename(root, to: displaced)
+    try fs.write(root, data: bytes())
+    return "content://media/audio/8"
+  })
+  expect(results[0].outcome.succeeded())
+  expect(!results[0].outcome.retryable())
+  expect(!(try fs.readDir(displaced)).isEmpty())
+}
