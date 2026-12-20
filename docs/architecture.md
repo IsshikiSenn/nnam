@@ -8,6 +8,9 @@
 | [`music_android.asuka`](../music_android.asuka) | 将暂存音频交给系统音乐库，返回媒体 URI。其他平台使用原文件对话框。 |
 | [`workspace_flow.asuka`](../workspace_flow.asuka) | 决定是否接受操作和如何处理打开请求，并管理页面、忙状态、反馈和可用的导出动作。 |
 | [`workspace.asuka`](../workspace.asuka) | 根据工作区状态渲染曲目信息、进度、结果和提示。 |
+| [`sync_panel_android.asuka`](../sync_panel_android.asuka)、[`sync_android.asuka`](../sync_android.asuka) | Android 文件夹设置、前后台调度、判重、重试与旧版确认。 |
+| [`sync_history_android.asuka`](../sync_history_android.asuka) | SQLite 中的来源位置、内容版本及音乐库发布记录。 |
+| [`folders/`](../folders/folders.asuka) | Kotlin 平台包，负责 Android 目录授权、文档枚举、流式复制和音乐库操作。 |
 | [`converter/`](../converter/) | 独立的 Asuka 包。`NcmConverter` worker 负责打开和导出文件，包内完成 NCM 解析、音频解密与校验、标签写入和批量调度。 |
 | [`converter/c/`](../converter/c/) | 提供 AES-128-ECB 和同步文件 I/O，由 [`aes.asuka`](../converter/aes.asuka) 和 [`stream_io.asuka`](../converter/stream_io.asuka) 封装调用。 |
 
@@ -17,6 +20,14 @@
 2. **写入。** 单文件导出复用已打开文件的 worker。批量导出由 [`batch_export.asuka`](../converter/batch_export.asuka) 调度，每项用独立的 worker 打开和导出。两条路径共用 [`writeAudio`](../converter/ncm.asuka)，由已校验的音频格式写入可用标签与封面、流式复制音频并返回格式警告。
 3. **本地文件发布。** worker 内的[导出文件发布模块](../converter/export_publication.asuka)在创建临时文件前检查源文件，将临时输出交给音频格式模块写入，关闭输出后再次检查源文件。桌面单文件导出重命名到用户所选的路径，可替换已有文件。批量导出使用排他发布，路径被占用时换一个带数字后缀的名称再试。发布模块在退出时尝试清理临时文件，成功发布后返回实际保存路径和格式警告。
 4. **Android 音乐库发布。** 单曲和批量项在独立的应用缓存目录中完成本地文件发布。[`exportMusic`](../converter/music_export.asuka) 在 worker 外等待系统保存，成功后才向工作区或调度器报告完成。`PublishedAudio` 区分本地文件和音乐库 URI。后者携带子目录，界面显示源文件名和保存位置。每次保存使用独立的暂存目录和短文件名，向系统另传建议名。暂存目录由 worker 清理，系统仍可能读取的文件留待下次冷启动回收。详见[Android 音乐库决策](adr/0001-android-music-library.md)。
+
+## Android 文件夹同步
+
+- 首页只保存一个源目录的只读授权和设置。冷启动与回到前台会安排快速检查，返回选择器时避免重复触发。手动工作区优先。同步逐项派发，在切到后台或手动操作开始时暂停下一项，不占用当前曲目的 worker。
+- [目录访问](../folders/android/src/main/kotlin/folders/Folders.kt)通过文档树 URI 枚举来源。在系统 I/O 线程复制到 worker 分配的独立暂存目录，复制时计算 SHA-256，前后核对文档信息。标识、大小、修改时间都可靠且相同的文件可复用上次检查结果。完整检查强制读取内容。缓存路径与显示名不作为去重依据。
+- 文件位置以授权根和相对位置区分。已发布版本以源文件内容指纹区分，跨来源复用。转换失败与成功记录分开。命中已发布内容时更新位置关联并跳过转换。待转换文件由独立的 `NcmConverter` 复用 `stageMusic`，在 worker 中完成本地写入和重命名。来源副本与暂存音频随同一任务回收。
+- 手动导出用一次性的 `library.save`。同步使用[分步音乐库发布](../folders/android/src/main/kotlin/folders/SyncMusic.kt)，先创建待发布项，把 URI 和预期音频摘要持久化，再复制并解除待发布状态，确认后更新成功记录。下次扫描先核对未完成项，已发布且匹配则补记，仍待发布的项回收后重试，无法核实的版本保留待确认状态。
+- 同一来源位置出现新版时保留原版。清理前复查来源清单及新旧音频，用户确认后才删除选中的旧版。原始 NCM、手动导出和其它同名音乐均不按名称删除。详见[同步决策](adr/0002-android-folder-sync.md)。
 
 ## 工作区流程
 

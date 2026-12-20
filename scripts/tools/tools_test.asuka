@@ -136,10 +136,13 @@ test "Android verification removes the temporary key on failure without touching
   defer { try? fs.removeAll(repo.root) }
   try await repo.initialize()
   try repo.install("verify-android")
-  for dir in ["assets", "converter", "dist", "tmp", "jdk/bin", "sdk/build-tools/36.0.0"] {
+  for dir in ["assets", "converter", "folders/android", "dist", "tmp", "jdk/bin", "sdk/build-tools/36.0.0"] {
     try fs.mkdirAll(repo.path(dir))
   }
   try fs.writeText(repo.path("app.asuka"), text: "")
+  for file in ["folders/folders.asuka", "folders/android/build.gradle.kts", "folders/android/Storage.kt"] {
+    try fs.writeText(repo.path(file), text: "platform inputs")
+  }
   try fs.writeText(repo.path("asuka.toml"), text: "original config")
   try fs.writeText(repo.path("dist/nnam.apk"), text: "original apk")
   let cli = (try await repo.run("sh", ["-c", "command -v asuka"])).trim()
@@ -161,6 +164,7 @@ test "Android verification removes the temporary key on failure without touching
     "scripts/android": r"""
       #!/bin/sh
       test -s "$ASUKA_KEYSTORE" || exit 1
+      test -s folders/folders.asuka && test -s folders/android/build.gradle.kts && test -s folders/android/Storage.kt || exit 1
       echo simulated-build-failure >&2
       exit 17
       """,

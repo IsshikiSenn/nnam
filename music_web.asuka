@@ -1,1 +1,3 @@
 fn exportBindings() -> ExportBindings = ExportBindings()
+
+component FolderPanel(flow: WorkspaceFlow) {}

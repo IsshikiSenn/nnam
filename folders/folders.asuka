@@ -1,0 +1,31 @@
+// Storage Access Framework input and MediaStore output. URIs are opaque.
+pub struct Tree {
+  uri: string
+  name: string
+}
+
+pub struct Source {
+  uri: string
+  relative: string
+  size: int
+  modified: int
+}
+
+pub struct Media {
+  uri: string
+  name: string
+  digest: string
+  size: int
+}
+
+pub platform interface Documents {
+  async fn choose() -> Tree?
+  async fn release(uri: string)
+  async fn scan(root: string, recursive: bool) -> [Source]
+  async fn copy(source: Source, path: string) -> string
+  async fn reserve(name: string, mime: string, path: string) -> Media
+  async fn publish(item: Media, path: string) -> Media
+  // None only when a pending, never-published item was safely discarded.
+  async fn recover(item: Media) -> Media?
+  async fn remove(old: Media, replacement: Media)
+}

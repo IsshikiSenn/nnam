@@ -10,6 +10,8 @@ fn musicStagingRoot() -> string = fs.join([fs.cacheDir(), "nnam-exports"])
 pub struct MusicStage {
   private id: string
 
+  pub static fn create() -> MusicStage = MusicStage(id: "{musicRun}-{random.uuid()}")
+
   fn directory() -> string = fs.join([musicStagingRoot(), "job-{id}"])
 }
 
@@ -35,7 +37,7 @@ pub struct MusicRequest {
 
 pub async fn exportMusic(converter: NcmConverter, input: MusicInput, folder: string,
   save: async fn(MusicRequest) throws -> string) throws -> NcmExportResult {
-  let stage = MusicStage(id: "{musicRun}-{random.uuid()}")
+  let stage = MusicStage.create()
   var copying = false
   // A cancelled host call can still be reading its file. Reclaim it on the next cold start.
   defer { if !copying { await converter.releaseStage(stage) } }

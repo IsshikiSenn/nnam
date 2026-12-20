@@ -42,6 +42,8 @@ Shell 入口确定检查范围，独立的 [Asuka 工具包](../scripts/tools) �
 | 工作区流程 | [`app_test.asuka`](../app_test.asuka) 和 [`app_desktop_test.asuka`](../app_desktop_test.asuka) 覆盖读取时拒绝新打开请求、读取完成后恢复导出、通过系统打开切换曲目、导入区的拖入提示、同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败，以及系统打开无效文件后仍可访问成功批次的导出目录。批量重试覆盖只处理失败项、原目录复用（含整批失败）、本轮进度、原顺序合并、重复路径、更新失败原因、异常退出恢复和全成功后隐藏入口。单曲导出还覆盖后缀错误、目标写入失败、源文件变更的恢复提示，以及重新导入后导出。 |
 | Android 音乐库 | [`app_android_test.asuka`](../app_android_test.asuka) 验证单曲、取消选曲、混合批量、重试前副本丢失、清理范围和进度。[`music_export_test.asuka`](../converter/music_export_test.asuka) 验证 MP3 和 FLAC 参数、同名并发、超长文件名、延迟发布、取消、暂存写入失败与清理失败。 |
 
+Android 文件夹同步的回归入口是 [`sync_android_test.asuka`](../sync_android_test.asuka)。用 `asuka test -t android --run 'Folder sync'` 检查设置、跨来源去重、发布中断、坏文件、完整检查、暂停和旧版清理。测试替换系统存储边界，使用本机 SQLite 和转换 worker。修改 [平台声明](../folders/folders.asuka) 后运行 `asuka platform generate folders` 并提交生成的 Kotlin 文件。用 `asuka platform generate --check folders` 检查一致性。
+
 在 macOS 上单独验证流式和批量导出时，可以按测试名称筛选。
 
 ```sh
@@ -65,7 +67,7 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 | 真机调试 | `./scripts/android dev`，可加 `-d <设备序列号>` |
 | 使用本地发布签名构建 APK | `./scripts/android build --apk` |
 
-`scripts/verify-android` 通过 `asuka doctor -t android --json` 定位 SDK、NDK 和 JDK。它在临时目录复制构建输入，创建一次性签名，调用相同的 [Android 构建入口](../scripts/android)，再通过 SDK Build-Tools 的 `apksigner` 和 `aapt2` 核验签名与清单。最低 API 必须为 29，目标 API 为 36。旧存储权限只能覆盖 API 28 及以下，支持范围内不应申请全盘存储或读取其他应用音频的权限。成功和失败退出都会清理临时目录。脚本不安装应用，不更改项目签名配置或现有 `dist/`。首次构建可能下载工具链依赖。
+`scripts/verify-android` 通过 `asuka doctor -t android --json` 定位 SDK、NDK 和 JDK。它在临时目录复制构建输入（包括 folders 平台包），创建一次性签名，调用相同的 [Android 构建入口](../scripts/android)，再通过 SDK Build-Tools 的 `apksigner` 和 `aapt2` 核验签名与清单。最低 API 必须为 29，目标 API 为 36。旧存储权限只能覆盖 API 28 及以下，支持范围内不应申请全盘存储或读取其他应用音频的权限。成功和失败退出都会清理临时目录。脚本不安装应用，不更改项目签名配置或现有 `dist/`。首次构建可能下载工具链依赖。
 
 使用项目的 Android 入口可将最低 API 限定为 29，直接执行 `asuka dev -t android` 会绕过该设置。更新平台依赖后先退出原开发会话再启动。升级 Asuka 时请重新核对 Android 宿主的 Gradle 属性和目标 API。不要提交签名文件或口令。
 
@@ -80,6 +82,13 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 ### 设备验收
 
 自动化测试将音乐库调用替换为可控的保存函数。在 Android 10 和 Android 16 上核对播放器可见性、标签、封面、重名处理和低空间重试。中断后确认已保存的歌曲仍在，重启不会自动重复导出。测试宿主不能验证系统文件选择器和 MediaStore 的真实行为。
+
+### 文件夹同步验收
+
+1. 用隔离测试目录准备一份有权使用的 NCM、一份改名副本、一份同名不同内容的 NCM 和一个损坏文件，放在不同子目录。选择目录后先取消，再启用。核对音乐库直属目录里只有两个新增结果和一个失败提示。
+2. 强制结束并重启应用，确认授权仍有效、已导出项不增加。关闭包含子文件夹后检查本层，重新开启后执行完整检查。切到后台，用新内容替换其中一份无副本的文件，返回前台核对新旧版并存。
+3. 只在隔离样本上测试清理。改动旧音频后确认删除应被阻止。确认删除一份仍未修改的旧版后，检查新版、源文件和已有手动导出都在。
+4. 检查撤销授权、低空间、中断后恢复及音乐播放器可见性。清理本次验证创建的临时文件。模拟器不能覆盖所有文档提供方和厂商播放器。
 
 ## 样本核对
 

@@ -1,0 +1,94 @@
+import platform/sqlite
+import std/json
+import ./folders.{Media, Source}
+
+// Source locations belong to one grant. Versions belong to the one music
+// destination, even after switching grants. Keep different identities apart.
+struct SourceEntry {
+  file: Source
+  digest: string
+  issue: string = ""
+  lastSuccess: string = ""
+  old: [string] = []
+  note: string = ""
+}
+
+struct SyncVersion {
+  digest: string
+  media: Media
+  warnings: [string]
+  pending: bool = false
+  retired: bool = false
+}
+
+fn openHistory(path: string) throws -> sqlite.DB {
+  let db = try sqlite.open(path)
+  do {
+    try db.migrate([
+      "create table sources (root text, location text, entry text not null, primary key(root, location)); create table versions (digest text primary key, entry text not null, pending integer not null)",
+    ])
+  } catch error {
+    db.close()
+    throw error
+  }
+  return db
+}
+
+async fn versionFor(db: sqlite.DB, digest: string) throws -> SyncVersion? {
+  let rows: [string] = try await db.query("select entry from versions where digest = ?", [digest])
+  let row = rows.first() else { return none }
+  return try json.decode(row)
+}
+
+async fn beginVersion(db: sqlite.DB, version: SyncVersion) throws {
+  try await db.exec("insert into versions values (?, ?, 1)", [version.digest, json.encode(version)])
+}
+
+async fn finishVersion(db: sqlite.DB, version: SyncVersion, media: Media) throws {
+  let saved = SyncVersion(digest: version.digest, media: media, warnings: version.warnings)
+  try await db.exec("update versions set entry = ?, pending = 0 where digest = ?", [json.encode(saved), version.digest])
+}
+
+async fn sourceEntries(db: sqlite.DB, root: string) throws -> [string: SourceEntry] {
+  let rows: [string] = try await db.query("select entry from sources where root = ?", [root])
+  var result: [string: SourceEntry] = [:]
+  for row in rows {
+    let entry: SourceEntry = try json.decode(row)
+    result[entry.file.relative] = entry
+  }
+  return result
+}
+
+async fn rememberSource(db: sqlite.DB, root: string, entry: SourceEntry) throws {
+  try await db.exec("insert or replace into sources values (?, ?, ?)", [root, entry.file.relative, json.encode(entry)])
+}
+
+struct OldAudio {
+  old: SyncVersion
+  replacement: SyncVersion
+}
+
+// Consider replacement at the same location only. An absent source by itself
+// cannot nominate an output. With recursion off, protect known nested copies.
+async fn oldAudio(db: sqlite.DB, entries: [SourceEntry], previous: [string: SourceEntry],
+  recursive: bool) throws -> [OldAudio] {
+  var protected: [string: bool] = [:]
+  for entry in entries { protected[entry.digest] = true }
+  if !recursive {
+    for (name, entry) in previous {
+      if name.contains("/") { protected[entry.lastSuccess] = true }
+    }
+  }
+  var result: [OldAudio] = []
+  for entry in entries {
+    for digest in entry.old {
+      if protected[digest] == true { continue }
+      let old = try await versionFor(db, digest: digest) else { continue }
+      let replacement = try await versionFor(db, digest: entry.digest) else { continue }
+      if old.retired || old.pending || replacement.retired || replacement.pending { continue }
+      protected[digest] = true
+      result.push(OldAudio(old: old, replacement: replacement))
+    }
+  }
+  return result
+}

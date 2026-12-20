@@ -32,7 +32,7 @@ mkdir -p "$project/scripts"
 cp ./*.asuka asuka.toml "$project/"
 cp -p scripts/android "$project/scripts/"
 cp -R assets "$project/"
-find converter -type f \( -name '*.asuka' -o -name '*.toml' -o -name '*.c' -o -name '*.h' \) -print0 |
+find converter folders -type f \( -name '*.asuka' -o -name '*.toml' -o -name '*.c' -o -name '*.h' -o -name '*.kt' -o -name '*.kts' \) -print0 |
   while IFS= read -r -d '' source; do
     mkdir -p "$project/${source%/*}"
     cp "$source" "$project/$source"

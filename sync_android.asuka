@@ -1,0 +1,246 @@
+import platform/fs
+import platform/store
+import platform/sqlite
+import std/json
+import ./folders.{Tree, Source, Media, Documents}
+import ./converter.{MusicStage, NcmConverter, NcmError}
+
+struct FolderIO {
+  list: async fn(string, bool) throws -> [Source]
+  copy: async fn(Source, string) throws -> string
+  reserve: async fn(string, string, string) throws -> Media
+  publish: async fn(Media, string) throws -> Media
+  remove: async fn(Media, Media) throws = (old, replacement) => try await Documents().remove(old, replacement: replacement)
+  loadPrefs: fn() -> SyncPreferences = () => store.read("folder-sync", SyncPreferences())
+  keepPrefs: fn(SyncPreferences) = prefs => store.write("folder-sync", prefs)
+  choose: async fn() throws -> Tree? = () => try await Documents().choose()
+  release: async fn(string) throws = uri => try await Documents().release(uri)
+  recover: async fn(Media) throws -> Media? = item => try await Documents().recover(item)
+}
+
+fn folderStorage() -> FolderIO = FolderIO(
+  list: (root, recursive) => try await Documents().scan(root, recursive: recursive),
+  copy: (file, path) => try await Documents().copy(file, path: path),
+  reserve: (name, mime, path) => try await Documents().reserve(name, mime: mime, path: path),
+  publish: (item, path) => try await Documents().publish(item, path: path),
+)
+
+struct SyncRow {
+  input: string
+  message: string
+}
+
+struct SyncReport {
+  saved: int = 0
+  updated: int = 0
+  skipped: int = 0
+  failed: int = 0
+  rows: [SyncRow] = []
+
+  fn summary() -> string = "新增 {saved} · 更新 {updated} · 跳过 {skipped} · 失败 {failed}"
+
+  mut fn failure(file: Source, reason: string) {
+    failed += 1
+    rows.push(SyncRow(input: file.relative, message: reason))
+  }
+
+  mut fn record(entry: SourceEntry, previous: SourceEntry?, added: bool) {
+    if !entry.issue.isEmpty() {
+      failure(entry.file, reason: entry.issue)
+      return
+    }
+    var action = "已跳过"
+    if !added {
+      skipped += 1
+    } else if let before = previous, !before.lastSuccess.isEmpty() && before.lastSuccess != entry.digest {
+      updated += 1
+      action = "源文件已更新"
+    } else {
+      saved += 1
+      action = "已导出"
+    }
+    rows.push(SyncRow(input: entry.file.relative, message: "{action} · {entry.note}"))
+  }
+}
+
+enum ItemIssue: Error {
+  temporary(string)
+
+  fn message() -> string = match self {
+    .temporary(reason) => reason
+  }
+}
+
+fn storageFull(message: string) -> bool {
+  let text = message.lower()
+  return text.contains("enospc") || text.contains("no space") || text.contains("storage full") ||
+    text.contains("disk is full") || text.contains("剩余空间") || text.contains("清理手机空间")
+}
+
+fn copyFailure(message: string, reason: string) throws {
+  if storageFull(message) { throw Error("手机剩余空间不足，请清理后重试。") }
+  throw ItemIssue.temporary(reason)
+}
+
+store FolderSync(files: FolderIO, database: string) {
+  pub state candidates: [OldAudio] = []
+  state checkedTree: Tree? = none
+  state checkedSources: [Source] = []
+  state checkedRecursive = true
+  pub state report = SyncReport()
+  pub state running = false
+  pub state completed = 0
+  pub state total = 0
+  pub state paused = false
+  let converter = NcmConverter()
+
+  pub async fn scan(tree: Tree, recursive: bool = true, full: bool = false, retry: bool = false) throws {
+    if running { return }
+    running = true
+    candidates = []
+    total = 0
+    completed = 0
+    defer { running = false }
+    let db = try openHistory(database)
+    defer { db.close() }
+    try await reconcile(db)
+    let previous = try await sourceEntries(db, root: tree.uri)
+    let sources = try await files.list(tree.uri, recursive) catch {
+      throw Error("无法读取源文件夹，请确认授权或重新选择。")
+    }
+    var run = SyncReport()
+    var current: [SourceEntry] = []
+    total = sources.count()
+    for file in sources {
+      if paused { return }
+      let before = previous[file.relative]
+      if let entry = before, !full && file.modified > 0 && file.size >= 0 && entry.file == file &&
+        (entry.issue.isEmpty() || !retry) {
+        current.push(entry)
+        run.record(entry, previous: before, added: false)
+      } else {
+        do {
+          let (entry, added) = try await process(db, file: file, previous: before, retry: retry)
+          try await rememberSource(db, root: tree.uri, entry: entry)
+          current.push(entry)
+          run.record(entry, previous: before, added: added)
+        } catch ItemIssue.temporary(reason) {
+          run.failure(file, reason: reason)
+        }
+      }
+      completed += 1
+    }
+    if run.failed == 0 {
+      candidates = try await oldAudio(db, entries: current, previous: previous, recursive: recursive)
+      checkedTree = tree
+      checkedRecursive = recursive
+      checkedSources = sources
+    }
+    report = run
+  }
+
+  pub async fn clean(digests: [string]) throws {
+    let tree = checkedTree else { return }
+    if running || paused || digests.isEmpty() { return }
+    running = true
+    defer { running = false }
+    let sources = try await files.list(tree.uri, checkedRecursive)
+    if sources != checkedSources {
+      candidates = []
+      throw Error("源文件发生变化，请重新同步。")
+    }
+    let db = try openHistory(database)
+    defer { db.close() }
+    let selected = candidates.filter(item => digests.contains(item.old.digest))
+    for item in selected {
+      if paused { return }
+      try await files.remove(item.old.media, item.replacement.media)
+      var old = item.old
+      old.retired = true
+      try await db.exec("update versions set entry = ? where digest = ?", [json.encode(old), old.digest])
+      candidates = candidates.filter(other => other.old.digest != old.digest)
+    }
+  }
+
+  // Resolve interrupted jobs even when their sources have moved or vanished.
+  // A failed inspection leaves the durable reservation blocking duplicates.
+  async fn reconcile(db: sqlite.DB) throws {
+    let rows: [string] = try await db.query("select digest from versions where pending = 1", [])
+    for digest in rows {
+      let version = try await versionFor(db, digest: digest) else { continue }
+      let result = try await files.recover(version.media) catch { continue }
+      if let saved = result {
+        try await finishVersion(db, version: version, media: saved)
+      } else {
+        try await db.exec("delete from versions where digest = ?", [digest])
+      }
+    }
+  }
+
+  async fn process(db: sqlite.DB, file: Source, previous: SourceEntry?, retry: bool) throws -> (SourceEntry, bool) {
+    let stage = MusicStage.create()
+    // A cancelled platform call may still be using the cache. Defer its
+    // cleanup to the same cold-start sweep used by manual exports.
+    var usingStage = false
+    defer { if !usingStage { await converter.releaseStage(stage) } }
+    let path = try await converter.syncInput(stage)
+    usingStage = true
+    let digest = try await files.copy(file, path) catch error {
+      usingStage = false
+      try copyFailure(error.message, reason: "暂时读不到或仍在下载，下次同步重试。")
+      throw error
+    }
+    usingStage = false
+    var entry = SourceEntry(file: file, digest: digest, lastSuccess: previous?.lastSuccess ?? "", old: previous?.old ?? [])
+    if let version = try await versionFor(db, digest: digest) {
+      if version.pending { throw ItemIssue.temporary("待确认，暂不重复导出。") }
+      entry.saved(version)
+      return (entry, false)
+    }
+    if let before = previous, !retry && before.digest == digest && !before.issue.isEmpty() {
+      entry.issue = before.issue
+      return (entry, false)
+    }
+    let audio = try await converter.stageMusic(.batch(path), stage: stage) catch error: NcmError {
+      try copyFailure(error.message(), reason: "暂存失败，下次同步重试。")
+      throw error
+    } catch error {
+      if error.message.contains("读取 NCM 文件失败") || error.message.contains("无法打开 NCM 文件") {
+        throw ItemIssue.temporary("读取失败，下次同步重试。")
+      }
+      entry.issue = error.message
+      return (entry, false)
+    }
+    let original = fs.base(file.relative)
+    let name = original.trimSuffix(fs.ext(original)) + fs.ext(audio.path)
+    usingStage = true
+    let item = try await files.reserve(name, audio.mime, audio.path) catch error {
+      usingStage = false
+      try copyFailure(error.message, reason: "无法创建音乐库条目，下次同步重试。")
+      throw error
+    }
+    usingStage = false
+    let job = SyncVersion(digest: digest, media: item, warnings: audio.warnings, pending: true)
+    try await beginVersion(db, version: job)
+    usingStage = true
+    let media = try await files.publish(item, audio.path) catch error {
+      usingStage = false
+      try copyFailure(error.message, reason: "保存结果待确认，下次同步核对。")
+      throw error
+    }
+    usingStage = false
+    try await finishVersion(db, version: job, media: media)
+    entry.saved(SyncVersion(digest: digest, media: media, warnings: audio.warnings))
+    return (entry, true)
+  }
+}
+
+extend SourceEntry {
+  mut fn saved(version: SyncVersion) {
+    if !lastSuccess.isEmpty() && lastSuccess != digest && !old.contains(lastSuccess) {
+      old.push(lastSuccess)
+    }
+    lastSuccess = digest
+    note = ([version.media.name] + version.warnings).joined(separator: " · ")
+  }
+}

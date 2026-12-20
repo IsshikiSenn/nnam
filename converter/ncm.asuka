@@ -248,6 +248,13 @@ pub worker NcmConverter {
     }
   }
 
+  // A document provider copies into a private job. Never use the provider's
+  // display name as a path, even when it contains directory separators.
+  pub fn syncInput(stage: MusicStage) throws -> string {
+    try fs.mkdirAll(stage.directory())
+    return fs.join([stage.directory(), "source.ncm"])
+  }
+
   pub fn stageMusic(input: MusicInput, stage: MusicStage) throws -> PreparedAudio {
     let directory = stage.directory()
     try fs.mkdirAll(directory) catch {

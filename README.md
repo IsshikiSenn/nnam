@@ -37,7 +37,15 @@ asuka doctor -t android
 
 Choose a file or open it with nnam to preview a track. Tap **导出 MP3** or **导出 FLAC** to save it. **批量导出…** starts immediately after selection. Both save to `Music/nnam/`. Android keeps existing files and handles duplicate names. Results show the source name and destination folder. Drag and drop is disabled on Android.
 
-Only files received from the picker count toward a batch. An invalid extension or a missing input requires a new selection. **重试失败项** reprocesses other failed items in the current session. A track counts as successful once the music library accepts it. Allow room for temporary copies. Interrupted batches do not resume after restarting the app.
+Only files received from the picker count toward a batch. An invalid extension or a missing input requires a new selection. **重试失败项** reprocesses other failed items in the current session. A track counts as successful once the music library accepts it. Allow room for temporary copies. Interrupted manual batches do not resume after restarting the app.
+
+### Folder sync
+
+Tap **选择源文件夹…** to grant read access to one source folder, then **启用并立即同步**. Subfolders are included by default. All songs go directly into `Music/nnam/`. The app scans when opened or brought to the foreground and stops starting new items in the background. You can disable automatic sync and use **立即同步** to run it manually.
+
+Sync remembers successful NCM content across renames, copies and changes of source folder. A quick scan reuses fingerprints for unchanged file IDs, sizes and timestamps. Use **设置 → 完整检查** to detect replacements that preserve all three. Earlier manual exports may be duplicated on the first sync. Removing an output does not cause it to reappear. Clearing app data removes the history.
+
+A replacement NCM gets a new export. In **查看详情**, you can retry failures or select old sync outputs and confirm **清理旧版**. Cleanup checks the audio before deletion and leaves source files and manual exports alone.
 
 ## macOS usage
 

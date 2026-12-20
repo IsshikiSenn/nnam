@@ -1,0 +1,212 @@
+import platform/fs
+import platform/random
+import std/encoding
+import ./folders.{Tree, Source, Media}
+
+test "Android folder sync starts with a source picker and fixed music destination" {
+  let screen = mount(ConverterScreen())
+  await screen.idle()
+  screen.expect("文件夹同步")
+  screen.expect("选择源文件夹…")
+  screen.expect("保存到 Music/nnam/")
+  screen.expectNo("选择目标文件夹")
+}
+
+let sampleTree = Tree(uri: "content://test/tree/1", name: "CloudMusic")
+
+fn fixtureSource(path: string, stamp: int = 1) -> Source =
+  Source(uri: "content://test/{path}", relative: path, size: 151, modified: stamp)
+
+test "Folder sync publishes one copy and remembers identical contents across roots and restarts" {
+  let db = fs.join([fs.tempDir(), "sync-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var names: [string] = []
+  let files = FolderIO(list: (root, recursive) => {
+    if root == sampleTree.uri { return [fixtureSource("a/晴天.NCM"), fixtureSource("b/副本.ncm")] }
+    return [fixtureSource("renamed.ncm")]
+  }, copy: (file, path) => {
+    try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+    return "one"
+  }, reserve: (name, mime, path) => {
+    expect(try fs.read(path) == (try encoding.hexDecode("ffe318c0" + "00".repeat(68))))
+    return Media(uri: "content://media/1", name: name, digest: "output", size: 72)
+  }, publish: (item, path) => {
+    names.push(item.name)
+    return item
+  })
+  let first = FolderSync(files, db)
+  try await first.scan(sampleTree)
+  expect(first.report.saved == 1 && first.report.skipped == 1)
+  let again = FolderSync(files, db)
+  try await again.scan(Tree(uri: "content://test/tree/2", name: "Other"))
+  expect(again.report.skipped == 1)
+  expect(names == ["晴天.mp3"])
+}
+
+test "Folder sync recovers publication after interruption without a second export" {
+  let db = fs.join([fs.tempDir(), "recovery-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var saved: [Media] = []
+  let files = FolderIO(list: (_, _) => [fixtureSource("demo.ncm")], copy: (_, path) => {
+    try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+    return "demo"
+  }, reserve: (name, _, _) => Media(uri: "content://media/1", name: name, digest: "output", size: 72),
+    publish: (item, _) => {
+      saved.push(item)
+      throw Error("lost reply")
+    }, recover: item => { return saved.first() })
+  let first = FolderSync(files, db)
+  try? await first.scan(sampleTree)
+  let second = FolderSync(files, db)
+  try await second.scan(sampleTree)
+  expect(saved.count() == 1)
+  expect(second.report.skipped == 1)
+}
+
+test "Folder sync isolates broken and downloading files and retries only when appropriate" {
+  let db = fs.join([fs.tempDir(), "mixed-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var reads: [string] = []
+  var online = false
+  let files = FolderIO(list: (_, _) => [fixtureSource("broken.ncm"), fixtureSource("busy.ncm"), fixtureSource("good.ncm")],
+    copy: (file, path) => {
+      reads.push(file.relative)
+      if file.relative == "busy.ncm" && !online { throw Error("partial") }
+      try fs.write(path, data: if file.relative == "broken.ncm" { bytes() } else { try encoding.hexDecode(singleFrameNcmHex) })
+      return if file.relative == "broken.ncm" { "broken" } else { "good" }
+    }, reserve: (name, _, _) => Media(uri: "content://media/5", name: name, digest: "output", size: 72),
+    publish: (item, _) => item)
+  let sync = FolderSync(files, db)
+  try await sync.scan(sampleTree)
+  expect(sync.report.saved == 1 && sync.report.failed == 2)
+  reads = []
+  online = true
+  try await sync.scan(sampleTree)
+  expect(sync.report.failed == 1 && sync.report.skipped == 2)
+  expect(reads == ["busy.ncm"])
+  reads = []
+  try await sync.scan(sampleTree, retry: true)
+  expect(reads == ["broken.ncm"])
+  reads = []
+  try await sync.scan(sampleTree, full: true)
+  expect(reads.count() == 3 && sync.report.saved == 0)
+}
+
+test "Folder sync offers old versions only after successful updates with no remaining source" {
+  let db = fs.join([fs.tempDir(), "upgrade-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var changed = false
+  var copyPresent = true
+  var removed: [string] = []
+  var serial = 0
+  let files = FolderIO(list: (_, _) => {
+    var paths = [fixtureSource("a/song.ncm", stamp: if changed { 2 } else { 1 })]
+    if copyPresent { paths.push(fixtureSource("b/song.ncm")) }
+    return paths
+  }, copy: (file, path) => {
+    try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+    return if file.modified == 2 { "new" } else { "old" }
+  }, reserve: (name, _, _) => {
+    serial += 1
+    return Media(uri: "content://media/{serial}", name: name, digest: "audio-{serial}", size: 72)
+  }, publish: (item, _) => item, remove: (old, replacement) => {
+    expect(replacement.uri == "content://media/2")
+    removed.push(old.uri)
+  })
+  let sync = FolderSync(files, db)
+  try await sync.scan(sampleTree)
+  changed = true
+  try await sync.scan(sampleTree)
+  expect(sync.report.updated == 1 && sync.candidates.isEmpty())
+  copyPresent = false
+  try await sync.scan(sampleTree)
+  expect(sync.candidates.count() == 1 && removed.isEmpty())
+  try await sync.clean(["old"])
+  try await sync.scan(sampleTree)
+  expect(removed == ["content://media/1"] && sync.candidates.isEmpty() && serial == 2)
+}
+
+component SyncTestHost(files: FolderIO, path: string) {
+  provide WorkspaceTheme(dark: false)
+  FolderPanel(WorkspaceFlow(), files: files, database: path)
+}
+
+test "Folder sync asks before enabling, remembers the source and keeps manual checks available" {
+  let path = fs.join([fs.tempDir(), "panel-{random.uuid()}.db"])
+  defer { try? fs.remove(path) }
+  var scans: [bool] = []
+  var savedPrefs = SyncPreferences()
+  let files = FolderIO(list: (_, recursive) => {
+    scans.push(recursive)
+    return []
+  }, copy: (_, _) => "", reserve: (_, _, _) => { throw Error("Unexpected publish") },
+    publish: (item, _) => item, loadPrefs: () => savedPrefs, keepPrefs: prefs => { savedPrefs = prefs }, choose: () => sampleTree)
+  let screen = mount(SyncTestHost(files, path: path))
+  screen.tap("选择源文件夹…")
+  await screen.idle()
+  screen.expect("启用并立即同步")
+  expect(scans.isEmpty())
+  screen.tap("启用并立即同步")
+  await screen.idle()
+  screen.expect("立即同步")
+  expect(scans == [true])
+  screen.toggle("自动同步")
+  await screen.idle()
+  let again = mount(SyncTestHost(files, path: path))
+  await again.idle()
+  again.expect("CloudMusic")
+  expect(scans.count() == 1)
+  again.tap("立即同步")
+  await again.idle()
+  expect(scans.count() == 2)
+}
+
+test "Folder sync full checks detect unchanged stamps and clean refuses stale confirmation" {
+  let db = fs.join([fs.tempDir(), "full-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var digest = "one"
+  var present = true
+  var removed = false
+  let files = FolderIO(list: (_, _) => if present { [fixtureSource("a.ncm")] } else { [] },
+    copy: (_, path) => {
+      try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+      return digest
+    }, reserve: (name, _, _) => Media(uri: "content://media/{digest}", name: name, digest: digest, size: 72),
+    publish: (item, _) => item, remove: (_, _) => { removed = true })
+  let sync = FolderSync(files, db)
+  try await sync.scan(sampleTree)
+  digest = "two"
+  try await sync.scan(sampleTree)
+  expect(sync.report.skipped == 1)
+  try await sync.scan(sampleTree, full: true)
+  expect(sync.report.updated == 1 && sync.candidates.count() == 1)
+  present = false
+  try? await sync.clean(["one"])
+  expect(!removed && sync.candidates.isEmpty())
+}
+
+test "Folder sync pauses between items and preserves the completed publication" {
+  let db = fs.join([fs.tempDir(), "pause-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var published: [string] = []
+  let files = FolderIO(list: (_, _) => [fixtureSource("1.ncm"), fixtureSource("2.ncm")],
+    copy: (file, path) => {
+      try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+      return file.relative
+    }, reserve: (name, _, _) => Media(uri: "content://media/{name}", name: name, digest: name, size: 72),
+    publish: (item, _) => {
+      await sleep(2s)
+      published.push(item.name)
+      return item
+    })
+  let sync = FolderSync(files, db)
+  async fn pause() {
+    await sleep(1s)
+    sync.paused = true
+  }
+  try await all(sync.scan(sampleTree), pause())
+  expect(published == ["1.mp3"])
+  sync.paused = false
+  try await sync.scan(sampleTree)
+  expect(sync.report.skipped == 1 && published == ["1.mp3", "2.mp3"])
+}
