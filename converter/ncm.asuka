@@ -280,11 +280,17 @@ pub worker NcmConverter {
     if let .batch(_) = input {
       if track.metadataIssue == .missing { result.warnings.push(NcmMetadataIssue.missing.message()) }
     }
-    return PreparedAudio(path: path, name: "{stem}.{ext}", mime: mime, warnings: result.warnings,
+    return PreparedAudio(path: path, name: "{stem}.{ext}", mime: mime, warnings: result.warnings, metadata: track.metadata,
       inputByteCount: result.inputByteCount)
   }
 
   pub fn releaseStage(stage: MusicStage) {
+    // Release the private input handle too. Manual preview inputs live
+    // outside this job and must remain available for another export.
+    if let input = currentPath, fs.dir(input) == stage.directory() {
+      audio = none
+      currentPath = none
+    }
     try? fs.removeAll(stage.directory())
   }
 

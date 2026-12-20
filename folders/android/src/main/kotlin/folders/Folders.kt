@@ -2,13 +2,13 @@ package folders
 
 import android.content.Context
 import android.database.Cursor
-import java.io.File
 import android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.activity.result.contract.ActivityResultContracts
 import dev.asuka.AsukaModules
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -25,13 +25,34 @@ private class FolderAccess(private val app: Context) : Documents {
             val name = resolver.query(root, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             } ?: error("无法读取文件夹")
-            resolver.takePersistableUriPermission(uri, FLAG_GRANT_READ_URI_PERMISSION)
             Tree(uri.toString(), name)
         }
     }
 
-    override suspend fun release(uri: String) = withContext(Dispatchers.IO) {
-        resolver.releasePersistableUriPermission(Uri.parse(uri), FLAG_GRANT_READ_URI_PERMISSION)
+    // Only make the read grant durable after the user accepts this tree.
+    override suspend fun grant(uri: String) = withContext(Dispatchers.IO) {
+        val tree = Uri.parse(uri)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val cursor = resolver.query(children, arrayOf(Document.COLUMN_DOCUMENT_ID), null, null, null)
+            ?: error("无法读取源文件夹")
+        cursor.use {
+            it.moveToFirst()
+            check(!it.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
+            check(it.extras.getString(DocumentsContract.EXTRA_ERROR) == null)
+        }
+        resolver.takePersistableUriPermission(tree, FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    override suspend fun releaseOthers(active: String) = withContext(Dispatchers.IO) {
+        // Folder sync is the app's only persistent document-tree consumer.
+        // This also finishes a source switch interrupted by process death.
+        for (permission in resolver.persistedUriPermissions) {
+            val uri = permission.uri
+            if (uri.toString() != active && permission.isReadPermission && !permission.isWritePermission &&
+                DocumentsContract.isTreeUri(uri)) {
+                resolver.releasePersistableUriPermission(uri, FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
     }
 
     override suspend fun scan(root: String, recursive: Boolean) = withContext(Dispatchers.IO) {
@@ -49,6 +70,7 @@ private class FolderAccess(private val app: Context) : Documents {
             val rows = resolver.query(children, fields, null, null, null) ?: error("无法列出文件夹")
             rows.use { cursor ->
                 check(!cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING)) { "目录尚未就绪" }
+                check(cursor.extras.getString(DocumentsContract.EXTRA_ERROR) == null) { "目录读取失败" }
                 while (cursor.moveToNext()) {
                     val id = cursor.getString(0) ?: continue
                     val name = cursor.getString(1) ?: continue
@@ -93,6 +115,9 @@ private class FolderAccess(private val app: Context) : Documents {
 
     override suspend fun publish(item: Media, path: String) =
         withContext(Dispatchers.IO) { library.publish(item, File(path)) }
+
+    override suspend fun eligible(old: Media, replacement: Media) =
+        withContext(Dispatchers.IO) { library.eligible(old, replacement) }
 
     override suspend fun remove(old: Media, replacement: Media) =
         withContext(Dispatchers.IO) { library.remove(old, replacement) }

@@ -41,14 +41,14 @@ internal class SyncMusic(private val resolver: ContentResolver) {
         return Media(uri.toString(), name, digest, file.length())
     }
 
-    private data class Row(val name: String, val pending: Boolean)
+    private data class Row(val name: String, val pending: Boolean, val size: Long)
 
     private fun row(uri: Uri): Row {
         check(uri.toString().startsWith("$collection/") && uri.lastPathSegment?.toLongOrNull() != null)
-        val fields = arrayOf(MediaColumns.DISPLAY_NAME, MediaColumns.RELATIVE_PATH, MediaColumns.IS_PENDING)
+        val fields = arrayOf(MediaColumns.DISPLAY_NAME, MediaColumns.RELATIVE_PATH, MediaColumns.IS_PENDING, MediaColumns.SIZE)
         return resolver.query(uri, fields, null, null, null)?.use {
             check(it.moveToFirst() && it.getString(1).trimEnd('/') == folder.trimEnd('/'))
-            Row(it.getString(0), it.getInt(2) != 0)
+            Row(it.getString(0), it.getInt(2) != 0, it.getLong(3))
         } ?: error("无法核对音乐库条目")
     }
 
@@ -56,8 +56,10 @@ internal class SyncMusic(private val resolver: ContentResolver) {
         val uri = Uri.parse(item.uri)
         check(row(uri).pending)
         val output = resolver.openOutputStream(uri) ?: error("无法写入音乐库")
-        val hash = output.use { out -> file.inputStream().use { it.copyAndHash(out) } }
-        check(hash == item.digest)
+        output.use { out -> file.inputStream().use { it.copyTo(out, 65536) } }
+        // Verify the closed destination, not a second read of the staged copy.
+        val written = resolver.openInputStream(uri) ?: error("无法核对写入的音频")
+        check(written.use { it.copyAndHash() } == item.digest)
         val values = ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }
         check(resolver.update(uri, values, null, null) == 1)
         val saved = row(uri)
@@ -70,6 +72,16 @@ internal class SyncMusic(private val resolver: ContentResolver) {
         check(input.use { !current.pending && it.copyAndHash() == item.digest })
         return item.copy(name = current.name)
     }
+
+    private fun matches(item: Media): Boolean {
+        val current = row(Uri.parse(item.uri))
+        return !current.pending && current.name == item.name && current.size == item.size
+    }
+
+    // Cheap metadata check before offering a pair. Re-read both streams
+    // after confirmation, immediately before deleting the original URI.
+    fun eligible(old: Media, replacement: Media): Boolean =
+        old.uri != replacement.uri && matches(old) && matches(replacement)
 
     fun remove(old: Media, replacement: Media) {
         val uri = Uri.parse(old.uri)

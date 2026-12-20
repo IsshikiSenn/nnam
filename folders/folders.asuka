@@ -20,12 +20,14 @@ pub struct Media {
 
 pub platform interface Documents {
   async fn choose() -> Tree?
-  async fn release(uri: string)
+  async fn grant(uri: string)
+  async fn releaseOthers(active: string)
   async fn scan(root: string, recursive: bool) -> [Source]
   async fn copy(source: Source, path: string) -> string
   async fn reserve(name: string, mime: string, path: string) -> Media
   async fn publish(item: Media, path: string) -> Media
   // None only when a pending, never-published item was safely discarded.
   async fn recover(item: Media) -> Media?
+  async fn eligible(old: Media, replacement: Media) -> bool
   async fn remove(old: Media, replacement: Media)
 }

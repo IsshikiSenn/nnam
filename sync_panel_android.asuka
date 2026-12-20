@@ -16,7 +16,6 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
   effect(prefs) { files.keepPrefs(prefs) }
   let sync = FolderSync(files, database)
   state chosen: Tree? = none
-  state obsolete: string? = none
   state picking = false
   state includeChildren = true
   state settings = false
@@ -42,10 +41,6 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
     }
   }
 
-  async fn releaseUnused(uri: string?) {
-    if let source = uri, source != prefs.tree?.uri { try? await files.release(source) }
-  }
-
   async fn run(full: bool = false, retry: bool = false) {
     let source = prefs.tree else { return }
     if sync.running { return }
@@ -59,15 +54,27 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
       if sync.paused { return }
       prefs.last = clock.now().format("MM-dd HH:mm")
       prefs.summary = sync.report.summary()
+    } catch error: ItemIssue {
+      problem = error.message()
     } catch error {
-      problem = if storageFull(error.message) { "手机剩余空间不足，请清理后重试。" } else if error.message.contains("源文件夹") {
-        "无法读取源文件夹，请重新选择。"
-      } else { "同步已暂停，请检查存储和文件夹授权后重试。" }
+      problem = if storageFull(error.message) { "手机剩余空间不足，请清理后重试。" } else {
+        "同步已暂停，请检查本机存储后重试。"
+      }
     }
     waiting = false
   }
 
-  fn accept(source: Tree) {
+  async fn accept(source: Tree) {
+    if busy { return }
+    picking = true
+    defer { picking = false }
+    do {
+      try await files.grant(source.uri)
+    } catch {
+      chosen = none
+      problem = "无法保留新文件夹的读取授权，请重新选择。"
+      return
+    }
     let old = prefs.tree
     prefs = SyncPreferences(tree: source, recursive: includeChildren, automatic: old == none || prefs.automatic)
     chosen = none
@@ -75,7 +82,6 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
     details = false
     sync.report = SyncReport()
     sync.candidates = []
-    obsolete = old?.uri
     waiting = true
     resumeFull = false
     resumeRetry = false
@@ -93,7 +99,7 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
     if event == .background { foreground = false }
     if event == .foreground && !foreground {
       foreground = true
-      if !picking && !flow.isBusy() && chosen == none && prefs.automatic && !waiting {
+      if !picking && chosen == none && prefs.automatic && !waiting {
         resumeFull = false
         resumeRetry = false
         waiting = true
@@ -102,12 +108,11 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
   })
 
   task(request) {
-    if let old = obsolete {
-      obsolete = none
-      await releaseUnused(old)
-    }
+    try? await files.releaseOthers(prefs.tree?.uri ?? "")
     if request == 0 {
-      if prefs.automatic { await run() }
+      if prefs.automatic { await run() } else if let source = prefs.tree {
+        sync.report = (try? await latestReport(database, root: source.uri)) ?? SyncReport()
+      }
     } else if waiting {
       await run(full: resumeFull, retry: resumeRetry)
     }
@@ -132,13 +137,11 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
           WorkspaceButton("启用并立即同步") {
             primary: true
             disabled: busy
-            on press { accept(pending) }
+            on press { await accept(pending) }
           }
           WorkspaceButton("取消") {
-            on press {
-              chosen = none
-              await releaseUnused(pending.uri)
-            }
+            disabled: busy
+            on press { chosen = none }
           }
         }
       } else if let current = prefs.tree {
@@ -215,23 +218,23 @@ component SyncSwitch(title: string, checked: bool) {
 
 component SyncDetails(sync: FolderSync, busy: bool) {
   use theme: WorkspaceTheme
-  state selected: [string] = []
-  state confirming = false
+  state selected(sync.candidates): [string] = []
+  state confirming(sync.candidates) = false
   state feedback = ""
-  state limit = 30
+  state limit(sync.report) = 30
   if !sync.candidates.isEmpty() {
     Text("清理旧版") { font: .headline }
     Text("只删除勾选的旧音频。原始 NCM 和新版音频都会保留。") { font: Font(size: 14) }
     for pair in sync.candidates key pair.old.digest {
       Column {
         gap: 4
-        SyncSwitch("旧版  {pair.old.media.name} · {float(pair.old.media.size) / 1048576.0:.2f} MiB", selected.contains(pair.old.digest)) {
+        SyncSwitch("旧版  {pair.old.description()}", selected.contains(pair.old.digest)) {
           disabled: busy || confirming
           on change(value) {
             selected = if value { selected + [pair.old.digest] } else { selected.filter(id => id != pair.old.digest) }
           }
         }
-        Text("新版  {pair.replacement.media.name} · {float(pair.replacement.media.size) / 1048576.0:.2f} MiB") { font: Font(size: 14) }
+        Text("新版  {pair.replacement.description()}") { font: Font(size: 14) }
       }
     }
     if confirming {
@@ -263,13 +266,11 @@ component SyncDetails(sync: FolderSync, busy: bool) {
   }
   if !feedback.isEmpty() { Text(feedback) }
   if sync.report.rows.isEmpty() { Text("本次没有文件详情。") }
-  for (index, row) in sync.report.rows.enumerated() key (index, row.input) {
-    if index < limit {
-      Column {
-        gap: 4
-        Text(row.input) { font: .headline; selectable: true }
-        Text(row.message) { color: theme.mutedForeground; font: Font(size: 14); selectable: true }
-      }
+  for (index, row) in sync.report.rows.prefix(limit).enumerated() key (index, row.input) {
+    Column {
+      gap: 4
+      Text(row.input) { font: .headline; selectable: true }
+      Text(row.message) { color: theme.mutedForeground; font: Font(size: 14); selectable: true }
     }
   }
   if sync.report.rows.count() > limit {

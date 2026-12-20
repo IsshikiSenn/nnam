@@ -109,7 +109,7 @@ test "Folder sync offers old versions only after successful updates with no rema
   }, reserve: (name, _, _) => {
     serial += 1
     return Media(uri: "content://media/{serial}", name: name, digest: "audio-{serial}", size: 72)
-  }, publish: (item, _) => item, remove: (old, replacement) => {
+  }, publish: (item, _) => item, eligible: (_, _) => true, remove: (old, replacement) => {
     expect(replacement.uri == "content://media/2")
     removed.push(old.uri)
   })
@@ -140,7 +140,7 @@ test "Folder sync asks before enabling, remembers the source and keeps manual ch
     scans.push(recursive)
     return []
   }, copy: (_, _) => "", reserve: (_, _, _) => { throw Error("Unexpected publish") },
-    publish: (item, _) => item, loadPrefs: () => savedPrefs, keepPrefs: prefs => { savedPrefs = prefs }, choose: () => sampleTree)
+    publish: (item, _) => item, loadPrefs: () => savedPrefs, keepPrefs: prefs => { savedPrefs = prefs }, choose: () => sampleTree, grant: _ => {})
   let screen = mount(SyncTestHost(files, path: path))
   screen.tap("选择源文件夹…")
   await screen.idle()
@@ -172,7 +172,7 @@ test "Folder sync full checks detect unchanged stamps and clean refuses stale co
       try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
       return digest
     }, reserve: (name, _, _) => Media(uri: "content://media/{digest}", name: name, digest: digest, size: 72),
-    publish: (item, _) => item, remove: (_, _) => { removed = true })
+    publish: (item, _) => item, eligible: (_, _) => true, remove: (_, _) => { removed = true })
   let sync = FolderSync(files, db)
   try await sync.scan(sampleTree)
   digest = "two"
@@ -209,4 +209,127 @@ test "Folder sync pauses between items and preserves the completed publication" 
   sync.paused = false
   try await sync.scan(sampleTree)
   expect(sync.report.skipped == 1 && published == ["1.mp3", "2.mp3"])
+}
+
+test "Folder sync does not offer an edited old output or accept an outdated cleanup selection" {
+  let db = fs.join([fs.tempDir(), "edit-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var stamp = 1
+  var unmodified = true
+  let files = FolderIO(list: (_, _) => [fixtureSource("song.ncm", stamp: stamp)],
+    copy: (_, path) => {
+      try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+      return "source-{stamp}"
+    }, reserve: (name, _, _) => Media(uri: "content://media/{stamp}", name: name, digest: "track-{stamp}", size: 72),
+    publish: (item, _) => item, eligible: (_, _) => unmodified)
+  let sync = FolderSync(files, db)
+  try await sync.scan(sampleTree)
+  stamp = 2
+  unmodified = false
+  try await sync.scan(sampleTree)
+  expect(sync.candidates.isEmpty())
+  var rejected = false
+  do { try await sync.clean(["source-1"]) } catch { rejected = true }
+  expect(rejected)
+}
+
+test "Folder sync retries a failed full check even when stat fields did not change" {
+  let db = fs.join([fs.tempDir(), "retry-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var digest = "before"
+  var offline = false
+  let files = FolderIO(list: (_, _) => [fixtureSource("same.ncm")],
+    copy: (_, path) => {
+      if offline { throw Error("offline") }
+      try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+      return digest
+    }, reserve: (name, _, _) => Media(uri: "content://media/{digest}", name: name, digest: digest, size: 72),
+    publish: (item, _) => item)
+  let sync = FolderSync(files, db)
+  try await sync.scan(sampleTree)
+  digest = "after"
+  offline = true
+  try await sync.scan(sampleTree, full: true)
+  expect(sync.report.failed == 1)
+  offline = false
+  try await sync.scan(sampleTree, retry: true)
+  expect(sync.report.updated == 1)
+}
+
+test "Folder sync checks contents before deleting when an old source silently reappears" {
+  let db = fs.join([fs.tempDir(), "restore-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var digest = "original"
+  var deleted = false
+  let files = FolderIO(list: (_, _) => [fixtureSource("a.ncm", stamp: -1)],
+    copy: (_, path) => {
+      try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+      return digest
+    }, reserve: (name, _, _) => Media(uri: "content://media/{digest}", name: name, digest: digest, size: 72),
+    publish: (item, _) => item, eligible: (_, _) => true, remove: (_, _) => { deleted = true })
+  let sync = FolderSync(files, db)
+  try await sync.scan(sampleTree)
+  digest = "upgrade"
+  try await sync.scan(sampleTree)
+  expect(sync.candidates.count() == 1)
+  digest = "original"
+  try? await sync.clean(["original"])
+  expect(!deleted)
+}
+
+test "Folder sync keeps the previous source if a new grant cannot be retained" {
+  let path = fs.join([fs.tempDir(), "access-{random.uuid()}.db"])
+  defer { try? fs.remove(path) }
+  var saved = SyncPreferences(tree: sampleTree, automatic: false)
+  let files = FolderIO(list: (_, _) => [], copy: (_, _) => "",
+    reserve: (_, _, _) => { throw Error("Unexpected publish") }, publish: (item, _) => item,
+    loadPrefs: () => saved, keepPrefs: value => { saved = value },
+    choose: () => Tree(uri: "content://missing", name: "NewFolder"),
+    grant: _ => { throw Error("access denied") })
+  let screen = mount(SyncTestHost(files, path: path))
+  await screen.idle()
+  screen.tap("设置")
+  screen.tap("更换源文件夹…")
+  await screen.idle()
+  screen.tap("启用并立即同步")
+  await screen.idle()
+  expect(saved.tree == sampleTree)
+  screen.expect("CloudMusic")
+}
+
+test "Folder sync shows pending music even if the source is removed" {
+  let db = fs.join([fs.tempDir(), "pending-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var source = true
+  let files = FolderIO(list: (_, _) => if source { [fixtureSource("demo.ncm")] } else { [] }, copy: (_, path) => {
+    try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+    return "unknown"
+  }, reserve: (name, _, _) => Media(uri: "content://media/11", name: name, digest: "expected", size: 72),
+    publish: (_, _) => { throw Error("lost reply") }, recover: _ => { throw Error("unavailable") })
+  let sync = FolderSync(files, db)
+  try await sync.scan(sampleTree)
+  source = false
+  try await sync.scan(sampleTree)
+  expect(sync.report.pending == 1 && sync.report.failed == 0 && sync.report.saved == 0)
+}
+
+test "Folder sync stops on insufficient space and resumes without losing prior successes" {
+  let db = fs.join([fs.tempDir(), "space-{random.uuid()}.db"])
+  defer { try? fs.remove(db) }
+  var full = true
+  var published: [string] = []
+  let files = FolderIO(list: (_, _) => [fixtureSource("1.ncm"), fixtureSource("2.ncm"), fixtureSource("3.ncm")],
+    copy: (file, path) => {
+      if full && file.relative == "2.ncm" { throw Error("ENOSPC") }
+      try fs.write(path, data: try encoding.hexDecode(singleFrameNcmHex))
+      return file.relative
+    }, reserve: (name, _, _) => Media(uri: "content://media/{name}", name: name, digest: name, size: 72),
+    publish: (item, _) => { published.push(item.name); return item })
+  let sync = FolderSync(files, db)
+  var stopped = false
+  do { try await sync.scan(sampleTree) } catch ItemIssue.noSpace { stopped = true }
+  expect(stopped && !sync.running && published == ["1.mp3"])
+  full = false
+  try await sync.scan(sampleTree)
+  expect(published == ["1.mp3", "2.mp3", "3.mp3"] && sync.report.skipped == 1)
 }

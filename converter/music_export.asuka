@@ -25,6 +25,7 @@ pub struct PreparedAudio {
   name: string
   mime: string
   warnings: [string]
+  metadata: NcmMetadata?
   inputByteCount: int
 }
 
