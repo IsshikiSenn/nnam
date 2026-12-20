@@ -1,0 +1,108 @@
+// The Android host lacks several of the desktop symbols. Draw small
+// outlines on the same 24 point grid, with semantics on the controls.
+enum PhoneGlyph {
+  wave
+  folder
+  plus
+  layers
+  save
+  refresh
+  back
+  tick
+  warning
+  trash
+  settings
+}
+
+component PhoneIcon(icon: PhoneGlyph, ink: Color, size: float = 19) {
+  Canvas(g => {
+    g.scale(g.width / 24, g.height / 24)
+    let pen = StrokeStyle(width: 1.9, cap: .round, join: .round)
+    match icon {
+      .wave => {
+        for (i, n) in [3.0, 7.0, 10.0, 5.0, 2.0].enumerated() {
+          let x = 3.0 + float(i) * 4.5
+          g.stroke(g.path().move(x, 12 - n).line(x, 12 + n), ink, StrokeStyle(width: 2.6, cap: .round))
+        }
+      }
+      .folder => {
+        g.stroke(g.path().move(2, 18).line(2, 6).quad(2, 4, 4, 4).line(9, 4).line(12, 7)
+          .line(20, 7).quad(22, 7, 22, 9).line(22, 18).quad(22, 20, 20, 20)
+          .line(4, 20).quad(2, 20, 2, 18).close().move(2, 10).line(22, 10), ink, pen)
+      }
+      .plus => g.stroke(g.path().move(12, 4).line(12, 20).move(4, 12).line(20, 12), ink, pen)
+      .layers => {
+        g.stroke(g.path().move(2, 7.5).line(12, 2.5).line(22, 7.5).line(12, 12.5).close()
+          .move(2, 12).line(12, 17).line(22, 12).move(2, 16.5).line(12, 21.5).line(22, 16.5), ink, pen)
+      }
+      .save => {
+        g.stroke(g.path().move(12, 2).line(12, 15).move(6.5, 10).line(12, 15.5).line(17.5, 10)
+          .move(3, 15).line(3, 19).quad(3, 21, 5, 21).line(19, 21).quad(21, 21, 21, 19).line(21, 15), ink, pen)
+      }
+      .refresh => {
+        g.stroke(g.path().arc(12, 12, 8.5, 0.25, 5.55), ink, pen)
+        g.stroke(g.path().move(13, 7).line(19, 7).line(19, 1), ink, pen)
+      }
+      .back => g.stroke(g.path().move(11, 5).line(4, 12).line(11, 19).move(4, 12).line(21, 12), ink, pen)
+      .tick => g.stroke(g.path().move(4, 12).line(10, 18).line(20, 6), ink, pen)
+      .warning => {
+        g.stroke(g.path().arc(12, 12, 9.5, 0, 6.28319).close(), ink, pen)
+        g.stroke(g.path().move(12, 7).line(12, 13).move(12, 16.5).line(12, 16.6), ink, pen)
+      }
+      .trash => {
+        g.stroke(g.path().move(3, 6).line(21, 6).move(9, 6).line(9, 3).line(15, 3).line(15, 6)
+          .move(5, 6).line(6, 21).line(18, 21).line(19, 6).move(10, 10).line(10, 17)
+          .move(14, 10).line(14, 17), ink, pen)
+      }
+      .settings => {
+        g.stroke(g.path().move(3, 7).line(6, 7).move(12, 7).line(21, 7)
+          .move(3, 17).line(12, 17).move(18, 17).line(21, 17), ink, pen)
+        for x in [9.0, 15.0] {
+          g.stroke(g.path().arc(x, if x < 12 { 7.0 } else { 17.0 }, 3, 0, 6.28319).close(), ink, pen)
+        }
+      }
+    }
+  }) { width: size; height: size; shrink: 0; a11yHidden: true }
+}
+
+// Paper label and two groups of reflected grooves. This illustration stays
+// still and does not suggest that the app plays or analyzes a waveform.
+component RecordArt() {
+  use theme: WorkspaceTheme
+  let compact = environment().height < 680 || environment().width < 360
+  Canvas(g => {
+    let x = g.width / 2
+    let y = g.height / 2
+    let r = min(y - 5, g.width * 0.22)
+    let bars = [0.06, 0.11, 0.24, 0.15, 0.42, 0.65, 0.27, 0.13, 0.31, 0.53, 0.21, 0.37, 0.83, 0.56, 0.32, 0.62, 0.18, 0.24, 0.10, 0.05]
+    for side in [-1.0, 1.0] {
+      let step = (x - r - 6) / float(bars.count())
+      for (i, value) in bars.enumerated() {
+        let offset = x + side * (x - (float(i) + 0.5) * step)
+        let level = if side > 0 { bars[(i * 3) % bars.count()] } else { value }
+        let amp = max(1.0, level * r * 0.72)
+        g.stroke(g.path().move(offset, y - amp).line(offset, y + amp), theme.wave,
+          StrokeStyle(width: min(3.0, step * 0.57), cap: .round))
+      }
+    }
+    g.translate(x, y)
+    g.scale(r / 64, r / 64)
+    g.fill(g.path().arc(0, 0, 64, 0, 6.28319).close(), theme.ink)
+    g.stroke(g.path().arc(0, 0, 63.5, 0, 6.28319).close(), theme.reflection, StrokeStyle(width: 1))
+    for i in 0..<13 {
+      let radius = 26.0 + float(i) * 2.8
+      g.stroke(g.path().arc(0, 0, radius, 0, 6.28319).close(), theme.groove, StrokeStyle(width: 0.85))
+      for angle in [-1.28, 1.86] {
+        g.stroke(g.path().arc(0, 0, radius, angle, angle + 0.46), theme.reflection, StrokeStyle(width: 1.45))
+        g.stroke(g.path().arc(0, 0, radius, angle + 0.57, angle + 0.69), theme.reflection, StrokeStyle(width: 1.1))
+      }
+    }
+    g.fill(g.path().arc(0, 0, 22, 0, 6.28319).close(), theme.paper)
+    g.stroke(g.path().arc(0, 0, 19, 0, 6.28319).close(), theme.ink, StrokeStyle(width: 0.75))
+    g.fill(g.path().arc(0, 0, 3, 0, 6.28319).close(), theme.ink)
+    g.rotate(-25)
+    for offset in [-11.0, 11.0] {
+      g.stroke(g.path().move(-6, offset).line(6, offset), theme.ink, StrokeStyle(width: 1.6, cap: .round))
+    }
+  }) { height: if compact { 96 } else { 154 }; width: 100%; a11yHidden: true }
+}

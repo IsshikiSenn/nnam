@@ -1,0 +1,410 @@
+import platform/fs
+import std/base
+import ./converter.{NcmSummary}
+
+style phoneCard {
+  use theme: WorkspaceTheme
+  background: theme.card
+  border: 1
+  borderColor: theme.border
+  radius: 24
+  padding: 20
+  gap: 16
+}
+
+style phoneTitle {
+  use theme: WorkspaceTheme
+  font: Font(size: 22).medium()
+  color: theme.foreground
+  role: .header
+}
+
+style phoneBody {
+  use theme: WorkspaceTheme
+  color: theme.foreground
+  font: Font(size: 16)
+}
+
+style phoneNote {
+  use theme: WorkspaceTheme
+  color: theme.mutedForeground
+  font: Font(size: 14)
+}
+
+component Hairline() {
+  use theme: WorkspaceTheme
+  View { height: 1; background: theme.border }
+}
+
+component PhoneWorkspace(flow: WorkspaceFlow) {
+  prop actions: View? = none
+  use theme: WorkspaceTheme
+  let home = flow.page == .importFiles
+  let inset = if environment().width < 360 { 16.0 } else { 24.0 }
+  let activity = flow.activity()
+  Scroll {
+    grow: 1
+    minHeight: 0
+    Column {
+      padding: Edges(top: 20, bottom: 28, start: inset, end: inset)
+      align: .center
+      Column {
+        width: 100%
+        maxWidth: 560
+        gap: 24
+        Row {
+          align: .center
+          gap: 10
+          View {
+            shrink: 0
+            width: 32
+            height: 32
+            radius: 10
+            background: theme.foreground
+            align: .center
+            justify: .center
+            PhoneIcon(.wave, theme.background, size: 22)
+          }
+          Text(phoneText.brand) { color: theme.foreground; font: Font(size: 24).medium() }
+          View { grow: 1 }
+          Row {
+            gap: 6
+            align: .center
+            shrink: 1
+            PhoneIcon(.folder, theme.mutedForeground, size: 17)
+            Text(phoneText.destination()) { style: phoneNote; shrink: 1; font: Font(size: 13) }
+          }
+        }
+
+        match flow.page {
+          .importFiles => {}
+          .track(input) => { PhoneScene { PhoneTrack(input) } }
+          .batchProgress(_, progress, _) => { PhoneScene { PhoneProgress(progress) } }
+          .batchResults(_, result) => { PhoneScene { PhoneResult(result) } }
+        }
+
+        if !activity.isEmpty() {
+          Row {
+            transition: statusTransition
+            align: .center
+            gap: 12
+            if !environment().reduceMotion { Activity { a11yHidden: true } }
+            Text(activity) { style: phoneBody; shrink: 1 }
+          }
+        } else if let feedback = flow.feedback {
+          Column {
+            transition: statusTransition
+            gap: 6
+            Text(feedback.message) { style: phoneBody; selectable: true }
+            for (i, note) in feedback.details.enumerated() key i {
+              Text(note) { style: phoneNote; selectable: true }
+            }
+          }
+        }
+
+        FolderPanel(flow) {
+          intro {
+            if home && activity.isEmpty() {
+              Column {
+                gap: 20
+                RecordArt()
+                Column {
+                  gap: 8
+                  Text(phoneText.title) { style: phoneTitle; font: Font(size: 24).medium(); textAlign: .center }
+                  Text(phoneText.lead) { style: phoneNote; textAlign: .center }
+                }
+                actions
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  if !home { actions }
+}
+
+component PhoneActions(flow: WorkspaceFlow) {
+  event choose
+  event batch
+  event save
+  event back
+  event retry
+  let home = flow.page == .importFiles
+  let wide = !home && environment().width >= 700 && environment().height < 520
+  let busy = flow.isBusy()
+  let canRetry = flow.page.batchResult()?.canRetry ?? false
+  let backTitle = flow.page.returnLabel()
+  let track = flow.page.trackOnPage()
+  if home || track != none || backTitle != none {
+    Column {
+      transition: statusTransition
+      if !home { Hairline() }
+      Column {
+        padding: if home { Edges() } else { Edges(top: 12, bottom: 12, start: 16, end: 16) }
+        align: .center
+        Row {
+          width: 100%
+          maxWidth: if wide { 752.0 } else { 560.0 }
+          gap: 8
+          wrap: true
+          if track != none || backTitle != none {
+            Row {
+              width: if wide { 47% } else { 100% }
+              grow: 1
+              gap: 8
+              wrap: true
+              if let input = track {
+                PhoneButton(phoneText.back) { icon: .back; disabled: busy; on press { emit back } }
+                PhoneButton(phoneText.save(input.format.upper())) {
+                  icon: .save
+                  primary: true
+                  disabled: flow.exportableTrack() == none
+                  on press { emit save }
+                }
+              }
+              if let title = backTitle {
+                PhoneButton(title) { icon: .back; primary: !canRetry; disabled: busy; on press { emit back } }
+              }
+              if canRetry {
+                PhoneButton(phoneText.retry) { icon: .refresh; primary: true; disabled: busy; on press { emit retry } }
+              }
+            }
+          }
+          Row {
+            width: if wide { 50% } else { 100% }
+            grow: 1
+            gap: 10
+            wrap: true
+            PhoneButton(phoneText.choose) {
+              icon: .plus
+              primary: home
+              disabled: busy
+              on press { emit choose }
+            }
+            PhoneButton(phoneText.batch) {
+              icon: .layers
+              disabled: busy
+              on press { emit batch }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+component PhoneButton(title: string) {
+  prop icon: PhoneGlyph? = none
+  prop primary = false
+  prop quiet = false
+  prop disabled = false
+  event press
+  use theme: WorkspaceTheme
+  let ink = if disabled { theme.mutedForeground } else if primary { theme.primaryForeground } else { theme.foreground }
+  base.Button {
+    minHeight: 48
+    grow: if quiet { 0.0 } else { 1.0 }
+    maxWidth: 100%
+    padding: [8, if quiet { 8.0 } else { 14.0 }]
+    align: .center
+    justify: .center
+    radius: 24
+    label: title
+    disabled: disabled
+    border: 2
+    borderColor: .clear
+    background: if primary { theme.primary } else if quiet { .clear } else { theme.flatFace }
+    hovered { background: if primary { theme.primaryHover } else { theme.flatFaceHover } }
+    pressed {
+      background: if primary { theme.primaryHover } else { theme.flatFacePressed }
+      transform: Transform(scale: if environment().reduceMotion { 1.0 } else { 0.97 })
+    }
+    focusVisible { borderColor: if primary { theme.primaryForeground } else { theme.foreground } }
+    disabled { background: theme.flatFace }
+    on press { emit press }
+    Row {
+      align: .center
+      justify: .center
+      gap: 7
+      a11yHidden: true
+      if let glyph = icon, environment().width >= 360 || quiet || glyph == .trash || glyph == .folder {
+        PhoneIcon(glyph, if glyph == .trash && !disabled { theme.danger } else { ink })
+      }
+      Text(title) {
+        font: Font(size: if environment().width < 360 { 14.0 } else { 15.0 }).medium()
+        color: ink
+        shrink: 1
+        textAlign: .center
+      }
+    }
+  }
+}
+
+component PhoneTrack(input: NcmSummary) {
+  use theme: WorkspaceTheme
+  let song = input.metadata?.musicName ?? ""
+  let artist = input.metadata?.artists.joined(separator: " / ") ?? ""
+  let album = input.metadata?.album ?? ""
+  let audio = phoneText.audioInfo(input.format.upper(), bytes: input.byteCount)
+  Column {
+    style: phoneCard
+    Row {
+      gap: 12
+      align: .center
+      if environment().width >= 360 {
+        View {
+          width: 48
+          height: 48
+          shrink: 0
+          radius: 14
+          background: theme.secondary
+          align: .center
+          justify: .center
+          PhoneIcon(.wave, theme.foreground, size: 26)
+        }
+      }
+      Column {
+        grow: 1
+        minWidth: 0
+        gap: 4
+        Text(if song.isEmpty() { input.name } else { song }) {
+          style: phoneTitle
+          font: Font(size: if environment().width < 360 { 18.0 } else { 22.0 }).medium()
+          selectable: true
+        }
+        if !song.isEmpty() && song != input.name {
+          Text(input.name) { style: phoneNote; selectable: true }
+        }
+      }
+    }
+    Hairline()
+    PhoneField(phoneText.artist, if artist.isEmpty() { phoneText.absent } else { artist })
+    PhoneField(phoneText.album, if album.isEmpty() { phoneText.absent } else { album })
+    PhoneField(phoneText.audio, audio)
+    PhoneField(phoneText.cover, if input.hasCover { phoneText.embedded } else { phoneText.absent })
+    if let warning = input.metadataWarning { Text(warning) { style: phoneNote } }
+  }
+}
+
+component PhoneField(name: string, value: string) {
+  Row {
+    gap: 16
+    Text(name) { style: phoneNote; width: 48 }
+    Text(value) { style: phoneBody; grow: 1; minWidth: 0; selectable: true }
+  }
+}
+
+component PhoneMeter(done: int, total: int, title: string) {
+  use theme: WorkspaceTheme
+  if total > 0 {
+    base.Progress {
+      value: float(done)
+      max: float(total)
+      valueText: phoneText.processed(done, total: total)
+      label: title
+      base.ProgressTrack {
+        height: 7
+        radius: 4
+        background: theme.secondary
+        base.ProgressIndicator { height: 7; radius: 4; background: theme.foreground }
+      }
+    }
+  }
+}
+
+component PhoneProgress(progress: BatchProgress) {
+  let done = progress.succeeded + progress.failed
+  Column {
+    style: phoneCard
+    Text(phoneText.progress) { style: phoneTitle }
+    Text(phoneText.processed(done, total: progress.total)) { style: phoneBody }
+    PhoneMeter(done, total: progress.total, title: phoneText.batchLabel)
+    Text(phoneText.counts(progress.succeeded, failed: progress.failed)) { style: phoneNote }
+    if !progress.active.isEmpty() {
+      Hairline()
+      Text(phoneText.exporting) { style: phoneBody }
+      for file in progress.active key file.index {
+        Text(fs.base(file.path)) { style: phoneNote; selectable: true }
+      }
+    }
+  }
+}
+
+component PhoneResult(result: WorkspaceBatchResult) {
+  use theme: WorkspaceTheme
+  Column {
+    gap: 16
+    Text(phoneText.results) { style: phoneTitle }
+    Text(result.summary.message) { style: phoneBody }
+    for (index, text) in result.summary.details.enumerated() key index {
+      Text(text) { style: phoneNote }
+    }
+    Column {
+      style: phoneCard
+      for (i, item) in result.items.enumerated() key (i, item.input) {
+        if i > 0 { Hairline() }
+        Row {
+          gap: 10
+          if let .exported(_) = item.outcome {
+            PhoneIcon(.tick, theme.success)
+          } else {
+            PhoneIcon(.warning, theme.danger)
+          }
+          Column {
+            gap: 6
+            grow: 1
+            minWidth: 0
+            Text("{i + 1} · {fs.base(item.input)}") { style: phoneBody; selectable: true }
+            match item.outcome {
+              .exported(saved) => {
+                Text(phoneText.saved) { style: phoneNote; selectable: true }
+                for (idx, warning) in saved.warnings.enumerated() key idx {
+                  Text(warning) { style: phoneNote; selectable: true }
+                }
+              }
+              .failed(reason) => Text(phoneText.failure(reason)) { style: phoneNote; selectable: true }
+              .needsReselection(reason) => Text(reason) { style: phoneNote; selectable: true }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// Only modal surfaces get raised material. Keep the action label in ink.
+component DialogAction(title: string, destructive: bool = false) {
+  event press
+  use theme: WorkspaceTheme
+  base.Button {
+    minHeight: 48
+    grow: 1
+    padding: [8, 14]
+    align: .center
+    justify: .center
+    radius: 24
+    label: title
+    border: 1
+    borderColor: theme.raisedEdge
+    background: theme.raisedFrom
+    gradient: faceGradient(theme.raisedFrom, theme.raisedTo)
+    shadow: Shadow(color: theme.raisedShadow, radius: 4, x: 0, y: 2)
+    focusVisible { borderColor: theme.foreground }
+    pressed {
+      transform: Transform(scale: if environment().reduceMotion { 1.0 } else { 0.97 })
+      gradient: faceGradient(theme.raisedPressed, theme.raisedPressed)
+    }
+    on press { emit press }
+    Row {
+      align: .center
+      gap: 6
+      a11yHidden: true
+      if destructive { PhoneIcon(.trash, theme.danger) }
+      Text(title) { style: phoneBody; font: Font(size: 15).medium() }
+    }
+  }
+}
+
+fn faceGradient(top: Color, bottom: Color) -> Gradient =
+  Gradient(stops: [Stop(color: top, at: 0), Stop(color: bottom, at: 1)])

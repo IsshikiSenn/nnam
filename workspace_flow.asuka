@@ -274,6 +274,12 @@ struct WorkspaceFlow {
     }
   }
 
+  mut fn leavePreview() {
+    if isBusy() || page.trackOnPage() == none { return }
+    restoreTrack(none)
+    feedback = none
+  }
+
   mut fn leaveBatchResults() {
     if isBusy() { return }
     let .batchResults(input, _) = page else { return }

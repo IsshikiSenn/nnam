@@ -1,3 +1,11 @@
 fn exportBindings() -> ExportBindings = ExportBindings()
 
-component FolderPanel(flow: WorkspaceFlow) {}
+component PhoneWorkspace(flow: WorkspaceFlow) { prop actions: View? = none }
+
+component PhoneActions(flow: WorkspaceFlow) {
+  event choose
+  event batch
+  event save
+  event back
+  event retry
+}

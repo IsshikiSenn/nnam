@@ -88,7 +88,8 @@ test "Android mixed batch preserves successes and only retries the failed song" 
   screen.expect("批量导出完成，成功 2 个，失败 1 个")
   screen.expectNo("重试失败项")
   screen.expect("请选择 .ncm 文件")
-  expect(screen.texts().count(t => t == "已保存到 Music/nnam/") == 2)
+  expect(screen.texts().count(t => t == "已保存") == 2)
+  expect(screen.texts().count(t => t == "保存到 Music/nnam/") == 1)
   expect(screen.texts().count(t => t == "源文件未提供歌曲信息") == 2)
   expect(attempts.count() == 3)
   expect(dialogs.shown == ["open 选择要批量导出的 NCM 文件"])
@@ -131,7 +132,8 @@ test "Android import advertises the music folder, ignores drag and keeps the tra
   let dragging = mount(WorkspaceContent(WorkspaceFlow(), true), provide: WorkspaceTheme(dark: false))
   dragging.expectNo("松开以导入 NCM 文件")
   let screen = mount(ConverterScreen())
-  screen.expect("选择 NCM 文件")
+  screen.expect("NCM 音乐导出")
+  screen.expect("选择 NCM 文件…")
   screen.expect("保存到 Music/nnam/")
   screen.expectNo("拖入 NCM 文件")
   dialogs.opens = [input]
@@ -262,4 +264,30 @@ test "Android only accepts one file from Open With" {
   expect(!flow.isBusy())
   let .single(path) = flow.beginOpening(["a.ncm"]) else { throw Error("Expected a preview") }
   expect(path == "a.ncm")
+}
+
+test "Android phone preview can return to import and only releases its own picked copy" {
+  let dir = fs.join([fs.cacheDir(), "asuka-files", random.uuid()])
+  let picked = fs.join([dir, "picked.ncm"])
+  let original = fs.join([fs.tempDir(), "borrowed-{random.uuid()}.ncm"])
+  try fs.mkdirAll(dir)
+  defer { try? fs.removeAll(dir); try? fs.remove(original) }
+  for file in [picked, original] { try fs.write(file, data: try encoding.hexDecode(singleFrameNcmHex)) }
+  let dialogs = dialog.fake()
+  dialogs.opens = [picked]
+  let screen = mount(ConverterScreen())
+  screen.tap("选择 NCM 文件…")
+  await screen.idle()
+  screen.expect("导出 MP3")
+  screen.tap("返回导入")
+  await screen.idle()
+  screen.expect("NCM 音乐导出")
+  screen.expectNo("导出 MP3")
+  expect(!fs.exists(picked))
+  screen.openURL("file://{original}")
+  await screen.idle()
+  screen.back()
+  await screen.idle()
+  screen.expect("NCM 音乐导出")
+  expect(fs.exists(original))
 }

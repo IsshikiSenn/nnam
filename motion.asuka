@@ -1,0 +1,27 @@
+// Native, non-blocking transitions. A state change is committed immediately,
+// including when Android's Remove animations setting is on.
+enum WorkspaceMotion {
+  forward
+  back
+  status
+  showDialog
+  hideDialog
+
+  fn timing() -> Animation = match self {
+    .forward => Animation(duration: 100ms, curve: .easeOut)
+    .back => Animation(duration: 90ms, curve: .easeOut)
+    .status => Animation(duration: 160ms, curve: .easeOut)
+    .showDialog => Animation(duration: 240ms, curve: .easeOut)
+    .hideDialog => Animation(duration: 150ms, curve: .easeIn)
+  }
+}
+
+fn changeView(motion: WorkspaceMotion, update: fn()) {
+  if @target == .android && !environment().reduceMotion {
+    animate(motion.timing(), update)
+  } else {
+    update()
+  }
+}
+
+let statusTransition = Transition(fade: true, y: 6)

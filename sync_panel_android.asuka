@@ -1,5 +1,12 @@
+import std/base
 import platform/clock
 import ./folders.{Tree}
+
+enum SyncSection {
+  overview
+  settings
+  details
+}
 
 struct SyncPreferences {
   tree: Tree? = none
@@ -11,6 +18,7 @@ struct SyncPreferences {
 
 component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
   database: string = "folder-sync.db") {
+  prop intro: View? = none
   use theme: WorkspaceTheme
   state prefs = files.loadPrefs()
   effect(prefs) { files.keepPrefs(prefs) }
@@ -18,8 +26,7 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
   state chosen: Tree? = none
   state picking = false
   state includeChildren = true
-  state settings = false
-  state details = false
+  state section = SyncSection.overview
   state problem = ""
   state foreground = true
   state request = 0
@@ -28,16 +35,28 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
   state resumeRetry = false
   let busy = flow.isBusy() || picking || sync.running
 
+  // Only the progress display waits. Fast checks keep the summary in place.
+  state showProgress = false
+  task(sync.running) {
+    if sync.running && !environment().reduceMotion { await sleep(100ms) }
+    if showProgress != sync.running {
+      changeView(.status) { showProgress = sync.running }
+    }
+  }
+
   async fn choose() {
     if busy { return }
     picking = true
     defer { picking = false }
     do {
       includeChildren = prefs.recursive
-      chosen = try await files.choose()
-      problem = ""
+      let selection = try await files.choose()
+      changeView(.forward) {
+        chosen = selection
+        problem = ""
+      }
     } catch {
-      problem = "无法访问该文件夹，请重新选择。"
+      problem = syncText.inaccessible
     }
   }
 
@@ -57,8 +76,8 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
     } catch error: ItemIssue {
       problem = error.message()
     } catch error {
-      problem = if storageFull(error.message) { "手机剩余空间不足，请清理后重试。" } else {
-        "同步已暂停，请检查本机存储后重试。"
+      problem = if storageFull(error.message) { syncText.noSpace } else {
+        syncText.paused
       }
     }
     waiting = false
@@ -71,17 +90,20 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
     do {
       try await files.grant(source.uri)
     } catch {
-      chosen = none
-      problem = "无法保留新文件夹的读取授权，请重新选择。"
+      changeView(.back) {
+        chosen = none
+        problem = syncText.denied
+      }
       return
     }
     let old = prefs.tree
-    prefs = SyncPreferences(tree: source, recursive: includeChildren, automatic: old == none || prefs.automatic)
-    chosen = none
-    settings = false
-    details = false
-    sync.report = SyncReport()
-    sync.candidates = []
+    changeView(.back) {
+      prefs = SyncPreferences(tree: source, recursive: includeChildren, automatic: old == none || prefs.automatic)
+      chosen = none
+      section = .overview
+      sync.report = SyncReport()
+      sync.candidates = []
+    }
     waiting = true
     resumeFull = false
     resumeRetry = false
@@ -118,101 +140,234 @@ component FolderPanel(flow: WorkspaceFlow, files: FolderIO = folderStorage(),
     }
   }
 
-  if flow.page == .importFiles || flow.page.trackOnPage() != none {
-    Column {
-      padding: 18
-      gap: 12
-      radius: 20
-      background: theme.card
-      border: 1
-      borderColor: theme.border
-      Text("文件夹同步") { font: .headline; role: .header }
-      if let pending = chosen {
-        Text(pending.name) { font: .headline }
-        Text("全部保存到 Music/nnam/。以前手动导出过的歌曲可能会再保存一份。") { color: theme.mutedForeground }
-        SyncSwitch("包含子文件夹", includeChildren) { on change(value) { includeChildren = value } }
-        Row {
-          gap: 8
-          wrap: true
-          WorkspaceButton("启用并立即同步") {
-            primary: true
-            disabled: busy
-            on press { await accept(pending) }
-          }
-          WorkspaceButton("取消") {
-            disabled: busy
-            on press { chosen = none }
-          }
-        }
-      } else if let current = prefs.tree {
-        Text(current.name) { selectable: true }
-        SyncSwitch("自动同步", prefs.automatic) { disabled: busy; on change(value) { prefs.automatic = value } }
-        if sync.running {
-          Text(if sync.total == 0 { "正在检查文件夹…" } else { "正在同步 {sync.completed} / {sync.total}" })
-          if sync.total > 0 {
-            Progress { value: float(sync.completed) / float(sync.total); label: "文件夹同步进度" }
-          }
-        } else if !prefs.last.isEmpty() {
-          Text("上次同步  {prefs.last}") { color: theme.mutedForeground; font: Font(size: 14) }
-          Text(prefs.summary) { font: Font(size: 14) }
-        }
-        Row {
-          wrap: true
-          gap: 8
-          WorkspaceButton("立即同步") { disabled: busy; on press { await run() } }
-          WorkspaceButton(if details { "收起详情" } else { "查看详情" }) {
-            disabled: busy
-            on press { details = !details; settings = false }
-          }
-          WorkspaceButton("设置") { disabled: busy; on press { settings = !settings; details = false } }
-        }
-        if settings {
-          SyncSwitch("包含子文件夹", prefs.recursive) {
-            disabled: busy
-            on change(value) {
-              prefs.recursive = value
-              sync.candidates = []
+  let home = flow.page == .importFiles
+  let settings = section == .settings
+  let details = section == .details
+  let expanded = chosen == none && section != .overview
+
+  fn dismiss() {
+    changeView(.back) {
+      if chosen != none { chosen = none } else { section = .overview }
+    }
+  }
+
+  onBack {
+    if chosen != none && !picking {
+      dismiss()
+      return true
+    }
+    if expanded && !sync.running {
+      dismiss()
+      return true
+    }
+    return false
+  }
+
+  // Replace only the visible layer. The controller and its tasks above
+  // this key must survive navigation, including a return from the picker.
+  if home || flow.page.trackOnPage() != none {
+    for scene in [(section, chosen != none, home, home && !flow.activity().isEmpty())] key scene {
+      PhoneScene {
+        returning: home && !expanded && chosen == none && flow.activity().isEmpty()
+
+        if chosen == none && !expanded { intro }
+        Column {
+          style: phoneCard
+          Row {
+            align: .center
+            gap: 10
+            PhoneIcon(.refresh, theme.foreground, size: 21)
+            Text(if !expanded { syncText.title } else if settings { syncText.options } else { syncText.report }) {
+              style: phoneTitle
+              font: Font(size: 20).medium()
+              grow: 1
+              minWidth: 0
+            }
+            if expanded {
+              PhoneButton(if settings { syncText.done } else { syncText.close }) {
+                quiet: true
+                disabled: busy
+                on press { dismiss() }
+              }
+            } else if chosen == none && prefs.tree != none {
+              PhoneButton(syncText.settings) {
+                icon: .settings
+                quiet: true
+                disabled: busy
+                on press { changeView(.forward) { section = .settings } }
+              }
             }
           }
-          Text("完整检查会重新读取所有 NCM，已导出的版本仍会跳过。") { color: theme.mutedForeground; font: Font(size: 14) }
-          Row {
-            gap: 8
-            wrap: true
-            WorkspaceButton("更换源文件夹…") { disabled: busy; on press { await choose() } }
-            WorkspaceButton("完整检查") { disabled: busy; on press { await run(full: true) } }
+
+          if let pending = chosen {
+            SourceName(pending.name)
+            SyncSwitch(syncText.subfolders, includeChildren) { on change(value) { includeChildren = value } }
+            Text(syncText.first) { style: phoneNote }
+            Row {
+              gap: 10
+              wrap: true
+              PhoneButton(syncText.cancel) {
+                quiet: true
+                disabled: busy
+                on press { dismiss() }
+              }
+              PhoneButton(syncText.enable) {
+                primary: home
+                disabled: busy
+                on press { await accept(pending) }
+              }
+            }
+          } else if let current = prefs.tree {
+            SourceName(current.name)
+            if !details {
+              SyncSwitch(syncText.automatic, prefs.automatic) { disabled: busy; on change(value) { prefs.automatic = value } }
+            }
+            if settings {
+              SyncSwitch(syncText.subfolders, prefs.recursive) {
+                disabled: busy
+                on change(value) {
+                  prefs.recursive = value
+                  sync.candidates = []
+                }
+              }
+              PhoneButton(syncText.changeFolder) { icon: .folder; disabled: busy; on press { await choose() } }
+              Hairline()
+              Text(syncText.fullHint) { style: phoneNote }
+              PhoneButton(syncText.full) { primary: home; disabled: busy; on press { await run(full: true) } }
+            }
+
+            if showProgress {
+              Column {
+                transition: statusTransition
+                gap: 16
+                Text(if sync.total == 0 { syncText.scanning } else { syncText.syncing(sync.completed, total: sync.total) }) {
+                  style: phoneBody
+                }
+                PhoneMeter(sync.completed, total: sync.total, title: syncText.progress)
+              }
+            } else if !prefs.last.isEmpty() && !settings {
+              Column {
+                transition: statusTransition
+                gap: 16
+                Hairline()
+                Text(syncText.last(prefs.last)) { style: phoneNote }
+                SyncCounts(sync.report)
+              }
+            }
+
+            if details {
+              if sync.report.failed > 0 {
+                PhoneButton(phoneText.retry) { icon: .refresh; primary: home; disabled: busy; on press { await run(retry: true) } }
+              }
+              SyncDetails(sync, busy: busy)
+            } else if !settings {
+              Row {
+                gap: 10
+                wrap: true
+                PhoneButton(syncText.now) { disabled: busy; on press { await run() } }
+                PhoneButton(syncText.details) {
+                  disabled: busy || prefs.last.isEmpty()
+                  on press { changeView(.forward) { section = .details } }
+                }
+              }
+            }
+          } else {
+            Text(syncText.intro) { style: phoneNote }
+            PhoneButton(syncText.choose) {
+              icon: .folder
+              disabled: busy
+              on press { await choose() }
+            }
           }
-        }
-        if details {
-          if sync.report.failed > 0 {
-            WorkspaceButton("重试失败项") { disabled: busy; on press { await run(retry: true) } }
-          }
-          SyncDetails(sync, busy: busy)
-        }
-      } else {
-        Text("打开应用时自动导出新发现的 NCM 文件。") { color: theme.mutedForeground; font: Font(size: 14) }
-        WorkspaceButton("选择源文件夹…") {
-          disabled: busy
-          on press { await choose() }
+          if !problem.isEmpty() { SyncNotice(problem) { transition: statusTransition } }
         }
       }
-      if !problem.isEmpty() { Text(problem) }
     }
   }
 }
 
-component SyncSwitch(title: string, checked: bool) {
-  prop disabled = false
-  event change(value: bool)
+component SourceName(name: string) {
+  use theme: WorkspaceTheme
   Row {
     align: .center
-    gap: 12
-    Text(title) { grow: 1; minWidth: 0; a11yHidden: true }
-    Toggle {
-      title: title
-      on: checked
-      disabled: disabled
-      on change(value) { emit change(value) }
+    gap: 8
+    PhoneIcon(.folder, theme.mutedForeground)
+    Text(name) { style: phoneBody; grow: 1; minWidth: 0; selectable: true }
+  }
+}
+
+component SyncNotice(message: string) {
+  use theme: WorkspaceTheme
+  Row {
+    gap: 8
+    PhoneIcon(.warning, theme.danger)
+    Text(message) { style: phoneBody; grow: 1; minWidth: 0; selectable: true }
+  }
+}
+
+component SyncSwitch(title: string, value: bool) {
+  prop disabled = false
+  event change(value: bool)
+  use theme: WorkspaceTheme
+
+  base.Switch {
+    checked: value
+    disabled: disabled
+    label: title
+    minHeight: 48
+    justify: .center
+    border: 2
+    borderColor: .clear
+    radius: 10
+    focusVisible { borderColor: theme.foreground }
+    on checkedChange(next) {
+      if environment().reduceMotion { emit change(next) } else { animate(Animation(duration: 200ms, curve: .spring)) { emit change(next) } }
     }
+
+    Row {
+      gap: 12
+      align: .center
+      a11yHidden: true
+      Text(title) { style: phoneBody; grow: 1; minWidth: 0 }
+      View {
+        width: 46
+        height: 28
+        padding: 3
+        radius: 14
+        background: if value { theme.foreground } else { theme.wave }
+        opacity: if disabled { 0.55 } else { 1.0 }
+        base.SwitchThumb {
+          width: 22
+          height: 22
+          radius: 11
+          background: if value { theme.background } else { theme.paper }
+          transform: Transform(x: if value { 18.0 } else { 0.0 })
+        }
+      }
+    }
+  }
+}
+
+component SyncCounts(report: SyncReport) {
+  use theme: WorkspaceTheme
+  Column {
+    gap: 12
+    Row {
+      align: .center
+      for (index, count) in [report.saved, report.updated, report.skipped, report.failed].enumerated() key index {
+        if index > 0 { View { width: 1; height: 30; background: theme.border } }
+        Column {
+          align: .center
+          grow: 1
+          width: 0
+          gap: 3
+          label: "{syncText.labels[index]} {count}"
+          Text("{count}") { font: Font(size: 21).medium(); color: theme.foreground }
+          Text(syncText.labels[index]) { style: phoneNote; font: Font(size: 13) }
+        }
+      }
+    }
+    if report.pending > 0 { Text(syncText.pending(report.pending)) { style: phoneNote } }
   }
 }
 
@@ -220,60 +375,124 @@ component SyncDetails(sync: FolderSync, busy: bool) {
   use theme: WorkspaceTheme
   state selected(sync.candidates): [string] = []
   state confirming(sync.candidates) = false
+  state requested: [string] = []
   state feedback = ""
   state limit(sync.report) = 30
+
+  task(requested) {
+    if !requested.isEmpty() {
+      do {
+        try await sync.clean(requested)
+        feedback = syncText.removed
+      } catch {
+        feedback = syncText.removeFailed
+      }
+      selected = []
+      requested = []
+    }
+  }
+
   if !sync.candidates.isEmpty() {
-    Text("清理旧版") { font: .headline }
-    Text("只删除勾选的旧音频。原始 NCM 和新版音频都会保留。") { font: Font(size: 14) }
+    Hairline()
+    Text(syncText.oldVersions) { style: phoneBody; role: .header }
     for pair in sync.candidates key pair.old.digest {
-      Column {
-        gap: 4
-        SyncSwitch("旧版  {pair.old.description()}", selected.contains(pair.old.digest)) {
-          disabled: busy || confirming
-          on change(value) {
-            selected = if value { selected + [pair.old.digest] } else { selected.filter(id => id != pair.old.digest) }
+      base.Checkbox {
+        checked: selected.contains(pair.old.digest)
+        label: syncText.pair(pair.old.description(), replacement: pair.replacement.description())
+        disabled: busy
+        minHeight: 48
+        border: 2
+        radius: 10
+        borderColor: .clear
+        focusVisible { borderColor: theme.foreground }
+        on checkedChange(value) {
+          selected = if value { selected + [pair.old.digest] } else { selected.filter(id => id != pair.old.digest) }
+        }
+        Row {
+          gap: 10
+          a11yHidden: true
+          View {
+            width: 22
+            height: 22
+            radius: 6
+            border: 1
+            borderColor: theme.mutedForeground
+            background: if selected.contains(pair.old.digest) { theme.foreground } else { .clear }
+            align: .center
+            justify: .center
+            base.CheckboxIndicator { PhoneIcon(.tick, theme.background, size: 16) }
+          }
+          Column {
+            gap: 6
+            grow: 1
+            minWidth: 0
+            Text(syncText.old(pair.old.description())) { style: phoneBody }
+            Text(syncText.newer(pair.replacement.description())) { style: phoneNote }
           }
         }
-        Text("新版  {pair.replacement.description()}") { font: Font(size: 14) }
       }
     }
-    if confirming {
-      Text("确认永久删除选中的 {selected.count()} 份旧音频？")
-      Row {
-        wrap: true
-        gap: 8
-        WorkspaceButton("确认删除") {
-          disabled: busy
-          on press {
-            confirming = false
-            do {
-              try await sync.clean(selected)
-              feedback = "已清理所选旧版。"
-            } catch {
-              feedback = "部分旧版未能核实或删除，请重新同步后检查。"
+    base.AlertDialog {
+      open: confirming
+      on openChange(value) {
+        changeView(if value { .showDialog } else { .hideDialog }) { confirming = value }
+      }
+      PhoneButton(syncText.cleanup) {
+        icon: .trash
+        disabled: busy || selected.isEmpty()
+        on press { changeView(.showDialog) { confirming = true } }
+      }
+      backdrop { View { transition: .opacity; background: theme.scrim; width: 100%; height: 100% } }
+      popup {
+        base.DialogPopup {
+          transition: Transition(fade: true, scale: 0.96, y: 6)
+          width: min(360.0, environment().width - 40.0)
+          radius: 28
+          padding: 8
+          gap: 8
+          background: theme.panelFrom
+          gradient: faceGradient(theme.panelFrom, theme.panelTo)
+          border: 1
+          borderColor: theme.raisedEdge
+          shadow: Shadow(color: theme.panelShadow, radius: 24, x: 0, y: 12)
+          Column {
+            padding: 12
+            gap: 10
+            base.DialogTitle(syncText.confirm(selected.count())) { style: phoneTitle; font: Font(size: 20).medium() }
+            base.DialogDescription(syncText.keep) { style: phoneBody }
+          }
+          Row {
+            gap: 8
+            wrap: true
+            DialogAction(syncText.cancel) { on press { changeView(.hideDialog) { confirming = false } } }
+            DialogAction(syncText.delete, destructive: true) {
+              on press {
+                changeView(.hideDialog) { confirming = false }
+                if !busy { requested = selected }
+              }
             }
-            selected = []
           }
         }
-        WorkspaceButton("取消") { on press { confirming = false } }
-      }
-    } else {
-      WorkspaceButton("清理旧版") {
-        disabled: busy || selected.isEmpty()
-        on press { confirming = true }
       }
     }
   }
-  if !feedback.isEmpty() { Text(feedback) }
-  if sync.report.rows.isEmpty() { Text("本次没有文件详情。") }
+  if !feedback.isEmpty() { Text(feedback) { style: phoneBody } }
+  if sync.report.rows.isEmpty() { Text(syncText.empty) { style: phoneNote } }
   for (index, row) in sync.report.rows.prefix(limit).enumerated() key (index, row.input) {
-    Column {
-      gap: 4
-      Text(row.input) { font: .headline; selectable: true }
-      Text(row.message) { color: theme.mutedForeground; font: Font(size: 14); selectable: true }
+    Hairline()
+    Row {
+      gap: 10
+      if row.failed { PhoneIcon(.warning, theme.danger) }
+      Column {
+        gap: 6
+        grow: 1
+        minWidth: 0
+        Text(row.input) { style: phoneBody; selectable: true }
+        Text(if row.failed { phoneText.failure(row.message) } else { row.message }) { style: phoneNote; selectable: true }
+      }
     }
   }
   if sync.report.rows.count() > limit {
-    WorkspaceButton("显示更多") { on press { limit += 30 } }
+    PhoneButton(syncText.more) { on press { limit += 30 } }
   }
 }

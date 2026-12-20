@@ -12,6 +12,22 @@ store WorkspaceTheme(dark: bool) {
   pub let secondary: Color = if dark { #38322e } else { #efece6 }
   pub let primary: Color = #ffcc00
   pub let primaryForeground: Color = #14110f
+  pub let danger: Color = #e03f1f
+  pub let success: Color = #1f9e5e
+  pub let ink: Color = #14110f
+  pub let paper: Color = #faf8f5
+  pub let groove: Color = #38322e
+  pub let reflection: Color = #534c46
+  pub let wave: Color = if dark { #534c46 } else { #c0b9af }
+  pub let panelFrom: Color = if dark { #3b3938 } else { #faf9f8 }
+  pub let panelTo: Color = if dark { #363433 } else { #f5f5f3 }
+  pub let raisedFrom: Color = if dark { #4d4a47 } else { #ffffff }
+  pub let raisedTo: Color = if dark { #3e3c3a } else { #f4f3f1 }
+  pub let raisedPressed: Color = if dark { #393735 } else { #f0efed }
+  pub let raisedEdge: Color = if dark { #0000006b } else { #14120e14 }
+  pub let raisedShadow: Color = if dark { #00000073 } else { #14120e14 }
+  pub let panelShadow: Color = if dark { #0000008c } else { #14120e29 }
+  pub let scrim: Color = #14110f80
   // Sunbeam mixes 88% primary with the foreground in OKLab on hover.
   pub let primaryHover: Color = if dark { #ffd249 } else { #dfb316 }
   pub let flatFace: Color = if dark { #ffffff12 } else { #14120e0d }
@@ -32,8 +48,26 @@ let workspaceToolbarInset = 12.0
 let workspaceHairline = 1.0
 
 component WorkspaceContent(flow: WorkspaceFlow, dragOver: bool) {
+  prop controls: View? = none
+  event back
+  onBack {
+    if @target == .android && !flow.isBusy() && (flow.page.trackOnPage() != none || flow.page.batchResult() != none) {
+      emit back
+      return true
+    }
+    return false
+  }
+  if @target == .android {
+    PhoneWorkspace(flow) { actions { controls } }
+  } else {
+    DesktopContent(flow, dragOver)
+    controls
+  }
+}
+
+component DesktopContent(flow: WorkspaceFlow, dragOver: bool) {
   let activity = flow.activity()
-  let centerImport = @target != .android && flow.page == .importFiles && activity.isEmpty() && flow.feedback == none
+  let centerImport = flow.page == .importFiles && activity.isEmpty() && flow.feedback == none
   let singleRowToolbarHeight = workspaceButtonHeight + 2 * workspaceToolbarInset + workspaceHairline
   let importInset = (environment().height - singleRowToolbarHeight - importCardMinHeight) / 2
   let topInset = if centerImport { min(max(importInset, 24.0), 64.0) } else { 24.0 }
@@ -45,14 +79,14 @@ component WorkspaceContent(flow: WorkspaceFlow, dragOver: bool) {
       padding: Edges(top: topInset, bottom: 24, start: 24, end: 24)
       gap: 16
 
-      if @target != .android && dragOver && flow.page != .importFiles {
+      if dragOver && flow.page != .importFiles {
         Text("松开以导入 NCM 文件")
       }
 
       match flow.page {
         .importFiles => {
           if activity.isEmpty() {
-            WorkspaceImport(@target != .android && dragOver)
+            WorkspaceImport(dragOver)
           }
         }
         .track(input) => TrackDetails(input)
@@ -68,10 +102,6 @@ component WorkspaceContent(flow: WorkspaceFlow, dragOver: bool) {
             StatusFeedback(result.summary)
           }
         }
-      }
-
-      if @target == .android {
-        FolderPanel(flow)
       }
 
       if !activity.isEmpty() {
@@ -96,7 +126,7 @@ component WorkspaceContent(flow: WorkspaceFlow, dragOver: bool) {
 
 component WorkspaceImport(dragOver: bool) {
   use theme: WorkspaceTheme
-  let title = if @target == .android { "选择 NCM 文件" } else if dragOver { "松开以导入 NCM 文件" } else { "拖入 NCM 文件" }
+  let title = if dragOver { "松开以导入 NCM 文件" } else { "拖入 NCM 文件" }
 
   Column {
     minHeight: importCardMinHeight
@@ -188,76 +218,79 @@ component WorkspaceActions(flow: WorkspaceFlow) {
   let destination = flow.destination()
   let canRetry = flow.page.batchResult()?.canRetry ?? false
 
-  Column {
-    View {
-      height: workspaceHairline
-      background: theme.border
+  if @target == .android {
+    PhoneActions(flow) {
+      on choose { emit choose }
+      on batch { emit batch }
+      on save { emit save }
+      on back { emit back }
+      on retry { emit retry }
     }
-
-    if @target == .android {
-      Text("保存到 Music/{musicFolder}/") {
-        padding: Edges(top: 10, start: 24, end: 24)
-        font: Font(size: 14)
-        color: theme.mutedForeground
+  } else {
+    Column {
+      View {
+        height: workspaceHairline
+        background: theme.border
       }
-    }
-    Row {
-      padding: [workspaceToolbarInset, 24]
-      gap: 8
-      wrap: true
-      justify: .spaceBetween
 
       Row {
+        padding: [workspaceToolbarInset, 24]
         gap: 8
         wrap: true
-        maxWidth: 100%
-        WorkspaceButton("选择 NCM 文件…") {
-          primary: track == none && returnLabel == none
-          disabled: busy
-          hint: if @target == .macOS { "选择 NCM 文件（⌘O）" } else { "选择 NCM 文件" }
-          on press { emit choose }
-        }
-        WorkspaceButton("批量导出…") {
-          disabled: busy
-          hint: if @target == .macOS { "批量导出（⌘B）" } else { "批量导出" }
-          on press { emit batch }
-        }
-      }
+        justify: .spaceBetween
 
-      if track != none || returnLabel != none {
         Row {
           gap: 8
           wrap: true
           maxWidth: 100%
-          if let label = returnLabel {
-            WorkspaceButton(label) {
-              disabled: busy
-              on press { emit back }
-            }
+          WorkspaceButton("选择 NCM 文件…") {
+            primary: track == none && returnLabel == none
+            disabled: busy
+            hint: if @target == .macOS { "选择 NCM 文件（⌘O）" } else { "选择 NCM 文件" }
+            on press { emit choose }
           }
-          if canRetry {
-            WorkspaceButton("重试失败项") {
-              primary: true
-              disabled: busy
-              hint: if @target == .android { "重新导出仍可读取的失败项" } else { "在原导出目录重试失败项" }
-              on press { emit retry }
-            }
+          WorkspaceButton("批量导出…") {
+            disabled: busy
+            hint: if @target == .macOS { "批量导出（⌘B）" } else { "批量导出" }
+            on press { emit batch }
           }
-          if @target == .macOS {
-            if let target = destination {
-              WorkspaceButton(target.buttonTitle()) {
-                primary: returnLabel != none && !canRetry
+        }
+
+        if track != none || returnLabel != none {
+          Row {
+            gap: 8
+            wrap: true
+            maxWidth: 100%
+            if let label = returnLabel {
+              WorkspaceButton(label) {
                 disabled: busy
-                on press { emit reveal }
+                on press { emit back }
               }
             }
-          }
-          if track != none {
-            WorkspaceButton(if @target == .android { "导出 {format}" } else { "导出 {format}…" }) {
-              primary: true
-              disabled: flow.exportableTrack() == none
-              hint: if @target == .macOS { "导出 {format}（⌘S）" } else { "导出 {format}" }
-              on press { emit save }
+            if canRetry {
+              WorkspaceButton("重试失败项") {
+                primary: true
+                disabled: busy
+                hint: "在原导出目录重试失败项"
+                on press { emit retry }
+              }
+            }
+            if @target == .macOS {
+              if let target = destination {
+                WorkspaceButton(target.buttonTitle()) {
+                  primary: returnLabel != none && !canRetry
+                  disabled: busy
+                  on press { emit reveal }
+                }
+              }
+            }
+            if track != none {
+              WorkspaceButton("导出 {format}…") {
+                primary: true
+                disabled: flow.exportableTrack() == none
+                hint: if @target == .macOS { "导出 {format}（⌘S）" } else { "导出 {format}" }
+                on press { emit save }
+              }
             }
           }
         }
@@ -360,7 +393,7 @@ component BatchProgressDetails(progress: BatchProgress) {
         for file in progress.active key file.index {
           Text(fs.base(file.path)) {
             selectable: true
-            tooltip: if @target == .android { "" } else { file.path }
+            tooltip: file.path
           }
         }
       }
@@ -374,10 +407,10 @@ component BatchReport(items: [NcmBatchResult]) {
     for (index, item) in items.enumerated() key (index, item.input) {
       Column {
         gap: 4
-        Text(if @target == .android { "{index + 1} · {fs.base(item.input)}" } else { fs.base(item.input) }) {
+        Text(fs.base(item.input)) {
           font: .headline
           selectable: true
-          tooltip: if @target == .android { "" } else { item.input }
+          tooltip: item.input
         }
         match item.outcome {
           .exported(result) => {

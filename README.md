@@ -35,7 +35,7 @@ asuka doctor -t android
 ./scripts/android dev
 ```
 
-Choose a file or open it with nnam to preview a track. Tap **导出 MP3** or **导出 FLAC** to save it. **批量导出…** starts immediately after selection. Both save to `Music/nnam/`. Android keeps existing files and handles duplicate names. Results show the source name and destination folder. Drag and drop is disabled on Android.
+Choose a file or open it with nnam to preview a track. Tap **导出 MP3** or **导出 FLAC** to save it. Tap **返回导入** or use Android Back to close the preview. **批量导出…** starts immediately after selection. Both save to `Music/nnam/`. Android keeps existing files and handles duplicate names. The header shows the save location. The results list shows each source file and its outcome. Drag and drop is disabled on Android.
 
 Only files received from the picker count toward a batch. An invalid extension or a missing input requires a new selection. **重试失败项** reprocesses other failed items in the current session. A track counts as successful once the music library accepts it. Allow room for temporary copies. Interrupted manual batches do not resume after restarting the app.
 
@@ -45,7 +45,7 @@ Tap **选择源文件夹…** to grant read access to one source folder, then **
 
 Sync remembers successful NCM content across renames, copies and changes of source folder. A quick scan reuses fingerprints for unchanged file IDs, sizes and timestamps. Use **设置 → 完整检查** to detect replacements that preserve all three. Earlier manual exports may be duplicated on the first sync. Removing an output does not cause it to reappear. Clearing app data removes the history.
 
-A replacement NCM gets a new export. In **查看详情**, you can retry failures or select old sync outputs and confirm **清理旧版**. Cleanup checks the audio before deletion and leaves source files and manual exports alone.
+The home screen shows counts for new, updated, skipped and failed files. A replacement NCM gets a new export. In **查看详情**, you can retry failures or select old sync outputs and confirm **清理旧版**. Cleanup checks the audio before deletion and leaves source files and manual exports alone.
 
 ## macOS usage
 

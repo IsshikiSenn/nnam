@@ -131,6 +131,34 @@ component SyncTestHost(files: FolderIO, path: string) {
   FolderPanel(WorkspaceFlow(), files: files, database: path)
 }
 
+test "Folder sync delays only the progress display and restores the summary" {
+  let path = fs.join([fs.tempDir(), "progress-{random.uuid()}.db"])
+  defer { try? fs.remove(path) }
+  var scans = 0
+  let files = FolderIO(list: (_, _) => {
+    scans += 1
+    if scans == 1 { await sleep(1s) }
+    return []
+  }, copy: (_, _) => "", reserve: (_, _, _) => { throw Error("Unexpected publish") },
+    publish: (item, _) => item, loadPrefs: () => SyncPreferences(tree: sampleTree, last: "12-01 12:00"),
+    keepPrefs: _ => {}, releaseOthers: _ => {})
+  let screen = mount(SyncTestHost(files, path: path))
+  await sleep(50ms)
+  expect(scans == 1 && screen.disabled("立即同步"))
+  screen.expectNo("正在检查文件夹…")
+  screen.expect("新增 0")
+  await sleep(150ms)
+  screen.expect("正在检查文件夹…")
+  screen.expectNo("新增 0")
+  await screen.idle()
+  screen.expect("新增 0")
+  screen.tap("立即同步")
+  await screen.idle()
+  expect(scans == 2 && !screen.disabled("立即同步"))
+  screen.expectNo("正在检查文件夹…")
+  screen.expect("新增 0")
+}
+
 test "Folder sync asks before enabling, remembers the source and keeps manual checks available" {
   let path = fs.join([fs.tempDir(), "panel-{random.uuid()}.db"])
   defer { try? fs.remove(path) }
@@ -150,7 +178,30 @@ test "Folder sync asks before enabling, remembers the source and keeps manual ch
   await screen.idle()
   screen.expect("立即同步")
   expect(scans == [true])
-  screen.toggle("自动同步")
+  for label in ["新增 0", "更新 0", "跳过 0", "失败 0"] { screen.expect(label) }
+  screen.tap("查看详情")
+  screen.expect("同步详情")
+  screen.expect("本次没有文件详情。")
+  screen.back()
+  screen.expectNo("同步详情")
+  screen.tap("设置")
+  screen.expect("同步设置")
+  screen.expect("包含子文件夹")
+  screen.tap("完成")
+  screen.expectNo("同步设置")
+  // Reverse each change before the next frame, then let pending tasks settle.
+  for _ in 0..<3 {
+    screen.tap("设置")
+    screen.back()
+    screen.tap("查看详情")
+    screen.tap("收起详情")
+  }
+  await screen.idle()
+  screen.expect("立即同步")
+  screen.expectNo("同步设置")
+  screen.expectNo("同步详情")
+  expect(scans == [true])
+  screen.tap("自动同步")
   await screen.idle()
   let again = mount(SyncTestHost(files, path: path))
   await again.idle()

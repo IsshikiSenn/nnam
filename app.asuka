@@ -33,6 +33,17 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
     }
   }
 
+  async fn leavePage() {
+    if flow.isBusy() { return }
+    if @target == .android && flow.page.trackOnPage() != none {
+      changeView(.back) { flow.leavePreview() }
+      await converter.closePreview()
+    } else {
+      changeView(.back) { flow.leaveBatchResults() }
+      await releasePicked()
+    }
+  }
+
   async fn runOperation(recovery: string, perform: async fn() throws -> WorkspaceOperationResult) {
     var finished = false
     defer {
@@ -43,11 +54,13 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
       .failed(message: error.message, recovery: recovery)
     }
     finished = true
-    if let feedback = flow.finishOperation(result) { announceFeedback(feedback) }
+    var feedback: ExportFeedback? = none
+    changeView(.forward) { feedback = flow.finishOperation(result) }
+    if let message = feedback { announceFeedback(message) }
   }
 
   async fn readInput(path: string) throws -> WorkspaceOperationResult {
-    flow.beginReading()
+    changeView(.forward) { flow.beginReading() }
     return .read(try await converter.open(path))
   }
 
@@ -71,7 +84,7 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
       do {
         if @target == .android {
           let save = bindings.save else { return .failed(message: "音乐库不可用", recovery: "") }
-          flow.beginExport()
+          changeView(.status) { flow.beginExport() }
           return .exported(try await exportMusic(converter, input: .current, folder: musicFolder, save: save))
         }
         let stem = input.name.trimSuffix(fs.ext(input.name))
@@ -88,7 +101,7 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
 
   async fn exportPaths(paths: [string]) throws -> WorkspaceOperationResult {
     if @target == .android {
-      flow.beginBatch(total: paths.count())
+      changeView(.forward) { flow.beginBatch(total: paths.count()) }
       return await runBatch(paths, target: .music(musicFolder))
     }
     let folder = try await dialog.chooseFolder(title: "选择批量导出目录") else { return .cancelled }
@@ -117,7 +130,9 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
         let checked = await converter.checkMusicInputs(items)
         flow.finishRetryCheck(items: checked)
       }
-      let retry = flow.beginBatchRetry() else { return .cancelled }
+      var request: WorkspaceBatchRequest? = none
+      changeView(.forward) { request = flow.beginBatchRetry() }
+      let retry = request else { return .cancelled }
       return await runBatch(retry.paths, target: retry.target)
     })
   }
@@ -200,17 +215,18 @@ component ConverterScreen(bindings: ExportBindings = exportBindings()) {
     grow: 1
     Column as workspace {
       grow: 1
-      WorkspaceContent(flow, workspace.dragOver)
-      WorkspaceActions(flow) {
-        on choose { await chooseInput() }
-        on batch { await chooseBatch() }
-        on save { await exportFile() }
-        on reveal { await showDestination() }
-        on back {
-          flow.leaveBatchResults()
-          await releasePicked()
+      WorkspaceContent(flow, workspace.dragOver) {
+        on back { await leavePage() }
+        controls {
+          WorkspaceActions(flow) {
+            on choose { await chooseInput() }
+            on batch { await chooseBatch() }
+            on save { await exportFile() }
+            on reveal { await showDestination() }
+            on back { await leavePage() }
+            on retry { await retryBatch() }
+          }
         }
-        on retry { await retryBatch() }
       }
       dropTypes: if @target == .android || busy { [] } else { ["*/*"] }
       on drop(drop) {

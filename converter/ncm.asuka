@@ -208,6 +208,13 @@ pub worker NcmConverter {
     }
   }
 
+  // Only paths registered by rememberPicked are eligible for deletion.
+  pub fn closePreview() {
+    audio = none
+    currentPath = none
+    releasePicked([])
+  }
+
   pub fn finishPicked(path: string) {
     let remaining = picked[path] else { return }
     if remaining > 1 {

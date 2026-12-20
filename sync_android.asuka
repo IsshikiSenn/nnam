@@ -29,6 +29,7 @@ fn folderStorage() -> FolderIO = FolderIO(
 struct SyncRow {
   input: string
   message: string
+  failed: bool = false
 }
 
 struct SyncReport {
@@ -40,18 +41,20 @@ struct SyncReport {
   rows: [SyncRow] = []
 
   fn summary() -> string {
-    let counts = "新增 {saved} · 更新 {updated} · 跳过 {skipped} · 失败 {failed}"
-    return if pending == 0 { counts } else { "{counts} · 待确认 {pending}" }
+    var counts: [string] = []
+    for (i, count) in [saved, updated, skipped, failed].enumerated() { counts.push("{syncText.labels[i]} {count}") }
+    if pending > 0 { counts.push(syncText.pending(pending)) }
+    return counts.joined(separator: " · ")
   }
 
   mut fn uncertain(input: string) {
     pending += 1
-    rows.push(SyncRow(input: input, message: "待确认，下次同步核对，暂不重复导出。"))
+    rows.push(SyncRow(input: input, message: syncText.unconfirmed))
   }
 
   mut fn failure(file: Source, reason: string) {
     failed += 1
-    rows.push(SyncRow(input: file.relative, message: reason))
+    rows.push(SyncRow(input: file.relative, message: reason, failed: true))
   }
 
   mut fn record(entry: SourceEntry, previous: SourceEntry?, added: bool) {
@@ -59,15 +62,15 @@ struct SyncReport {
       failure(entry.file, reason: entry.issue)
       return
     }
-    var action = "已跳过"
+    var action = syncText.skipped
     if !added {
       skipped += 1
     } else if let before = previous, !before.lastSuccess.isEmpty() && before.lastSuccess != entry.digest {
       updated += 1
-      action = "源文件已更新"
+      action = syncText.updated
     } else {
       saved += 1
-      action = "已导出"
+      action = syncText.exported
     }
     rows.push(SyncRow(input: entry.file.relative, message: "{action} · {entry.note}"))
   }
@@ -82,10 +85,10 @@ enum ItemIssue: Error {
 
   fn message() -> string = match self {
     .temporary(reason) => reason
-    .uncertain(_) => "发布结果待确认"
-    .access => "无法读取源文件夹，请确认授权或重新选择。"
-    .noSpace => "手机剩余空间不足，请清理后重试。"
-    .staging => "暂存音频写入失败，请检查手机剩余空间后重试。"
+    .uncertain(_) => syncText.uncertain
+    .access => syncText.grantLost
+    .noSpace => syncText.noSpace
+    .staging => syncText.staging
   }
 }
 
@@ -173,34 +176,34 @@ store FolderSync(files: FolderIO, database: string) {
   }
 
   pub async fn clean(digests: [string]) throws {
-    let tree = checkedTree else { throw Error("请重新同步。") }
+    let tree = checkedTree else { throw Error(syncText.scanAgain) }
     let selected = candidates.filter(item => digests.contains(item.old.digest))
     if running || paused || selected.isEmpty() || selected.count() != digests.count() {
-      throw Error("请重新确认要清理的文件。")
+      throw Error(syncText.confirmAgain)
     }
     running = true
     defer { running = false }
     let sources = try await files.list(tree.uri, checkedRecursive)
     if sources != checkedSources {
       candidates = []
-      throw Error("源文件发生变化，请重新同步。")
+      throw Error(syncText.sourceChanged)
     }
     // A changed file can retain its size and timestamp. Recheck every
     // possible copy of a selected old version before removing any audio.
     let sizes = selected.map(item => item.old.sourceSize)
     for source in sources {
-      if paused { throw Error("清理已暂停。") }
+      if paused { throw Error(syncText.cleanupPaused) }
       if source.size >= 0 && !sizes.contains(-1) && !sizes.contains(source.size) { continue }
       let digest = try await reread(source)
       if digests.contains(digest) {
         candidates = []
-        throw Error("旧版本仍有来源。")
+        throw Error(syncText.oldExists)
       }
     }
     let db = try openHistory(database)
     defer { db.close() }
     for item in selected {
-      if paused { throw Error("清理已暂停。") }
+      if paused { throw Error(syncText.cleanupPaused) }
       try await files.remove(item.old.media, item.replacement.media)
       try await retireVersion(db, version: item.old)
       candidates = candidates.filter(other => other.old.digest != item.old.digest)
@@ -244,7 +247,7 @@ store FolderSync(files: FolderIO, database: string) {
     usingStage = false
     defer { if !usingStage { await converter.releaseStage(stage) } }
     let path = try await converter.syncInput(stage)
-    return try await staged("无法核对来源。", call: () => try await files.copy(source, path))
+    return try await staged(syncText.checkSource, call: () => try await files.copy(source, path))
   }
 
   async fn process(db: sqlite.DB, file: Source, previous: SourceEntry?, retry: bool) throws -> (SourceEntry, bool) {
@@ -252,7 +255,7 @@ store FolderSync(files: FolderIO, database: string) {
     usingStage = false
     defer { if !usingStage { await converter.releaseStage(stage) } }
     let path = try await converter.syncInput(stage)
-    let digest = try await staged("暂时读不到或仍在下载，下次同步重试。", call: () => try await files.copy(file, path))
+    let digest = try await staged(syncText.downloading, call: () => try await files.copy(file, path))
     var entry = SourceEntry(file: file, digest: digest, lastSuccess: previous?.lastSuccess ?? "", old: previous?.old ?? [])
     if let version = try await versionFor(db, digest: digest) {
       if version.pending { throw ItemIssue.uncertain(digest) }
@@ -265,23 +268,23 @@ store FolderSync(files: FolderIO, database: string) {
     }
     let audio = try await converter.stageMusic(.batch(path), stage: stage) catch error: NcmError {
       if let .outputFailed(_) = error { throw ItemIssue.staging }
-      throw ItemIssue.temporary("暂存失败，下次同步重试。")
+      throw ItemIssue.temporary(syncText.stageLater)
     } catch error {
       if error.message.contains("读取 NCM 文件失败") || error.message.contains("无法打开 NCM 文件") {
-        throw ItemIssue.temporary("读取失败，下次同步重试。")
+        throw ItemIssue.temporary(syncText.readLater)
       }
       entry.issue = error.message
       return (entry, false)
     }
     let original = fs.base(file.relative)
     let name = original.trimSuffix(fs.ext(original)) + fs.ext(audio.path)
-    let item = try await staged("无法创建音乐库条目，下次同步重试。", call: () => try await files.reserve(name, audio.mime, audio.path))
+    let item = try await staged(syncText.reserveLater, call: () => try await files.reserve(name, audio.mime, audio.path))
     let track = [audio.metadata?.musicName ?? "", audio.metadata?.artists.joined(separator: " / ") ?? "",
       audio.metadata?.album ?? ""].filter(s => !s.isEmpty()).joined(separator: " · ")
     var job = SyncVersion(digest: digest, media: item, warnings: audio.warnings, pending: true,
       sourceSize: audio.inputByteCount, track: track)
     try await beginVersion(db, version: job)
-    let media = try await staged("保存结果待确认。", call: () => try await files.publish(item, audio.path)) catch ItemIssue.temporary(_) {
+    let media = try await staged(syncText.pendingSave, call: () => try await files.publish(item, audio.path)) catch ItemIssue.temporary(_) {
       throw ItemIssue.uncertain(digest)
     }
     try await finishVersion(db, version: job, media: media)

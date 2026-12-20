@@ -1,0 +1,31 @@
+// Fade the outgoing layer first so two sets of labels never compete.
+// The incoming layer has its own timing; no work waits on the animation.
+component PhoneScene {
+  prop returning = false
+  prop children: View
+  state entered = false
+  let visible = entered || environment().reduceMotion
+
+  task {
+    if environment().reduceMotion { entered = true } else {
+      let timing = if returning {
+        Animation(duration: 135ms, delay: 25ms, curve: .easeOut)
+      } else {
+        Animation(duration: 180ms, delay: 40ms, curve: .easeOut)
+      }
+      // Mount the starting transform before asking the host to interpolate.
+      for await _ in frames() { break }
+      animate(timing) { entered = true }
+    }
+  }
+
+  Column {
+    transition: .opacity
+    Column {
+      gap: 24
+      opacity: if visible { 1.0 } else { 0.0 }
+      transform: Transform(x: if visible { 0.0 } else if returning { -8.0 } else { 14.0 })
+      children
+    }
+  }
+}

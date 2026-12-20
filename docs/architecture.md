@@ -7,7 +7,9 @@
 | [`app.asuka`](../app.asuka) | 接收文件选择、拖放和系统打开请求，调用转换包并执行对话框、播报和打开位置等系统操作。 |
 | [`music_android.asuka`](../music_android.asuka) | 将暂存音频交给系统音乐库，返回媒体 URI。其他平台使用原文件对话框。 |
 | [`workspace_flow.asuka`](../workspace_flow.asuka) | 决定是否接受操作和如何处理打开请求，并管理页面、忙状态、反馈和可用的导出动作。 |
-| [`workspace.asuka`](../workspace.asuka) | 根据工作区状态渲染曲目信息、进度、结果和提示。 |
+| [`workspace.asuka`](../workspace.asuka) | 管理浅色和深色主题、平台布局入口与桌面工作区。 |
+| [`phone_android.asuka`](../phone_android.asuka)、[`phone_art_android.asuka`](../phone_art_android.asuka)、[`phone_copy_android.asuka`](../phone_copy_android.asuka) | Android 的导入、曲目、批量和操作区，共用原生绘图与中文界面文案。 |
+| [`motion.asuka`](../motion.asuka)、[`phone_motion_android.asuka`](../phone_motion_android.asuka) | 控制 Android 页面、状态提示与确认框的过渡。其他平台直接提交状态变化。 |
 | [`sync_panel_android.asuka`](../sync_panel_android.asuka)、[`sync_android.asuka`](../sync_android.asuka) | Android 文件夹设置、前后台调度、判重、重试与旧版确认。 |
 | [`sync_history_android.asuka`](../sync_history_android.asuka) | SQLite 中的来源位置、内容版本及音乐库发布记录。 |
 | [`folders/`](../folders/folders.asuka) | Kotlin 平台包，负责 Android 目录授权、文档枚举、流式复制和音乐库操作。 |
@@ -32,7 +34,10 @@
 ## 工作区流程
 
 - 工作区流程区分导入页、曲目页、批量进度页和批量结果页，并独立记录正在进行的操作。它负责操作的开始、成功、失败和取消，忙碌时忽略系统打开和拖放请求。应用执行对话框与转换调用，异步操作提前退出时统一交给工作区流程清理。菜单、底部按钮和保存处理器共用单曲导出条件。取消对话框会保留当前页面和反馈。确认换曲后读取失败会显示导入页及恢复提示。
-- 内容区可滚动，底部按钮在窗口变窄时换行。导入区和底部操作区使用 [Sunbeam](https://github.com/AstraFoundry/design/blob/65ac772f1528b205d41abc8c147d851a8e3e4c62/packages/web/DESIGN.md) 的浅色、深色令牌，底部按钮用 `std/base` 提供键盘和无障碍行为。系统菜单、文件对话框和进度控件使用平台控件。
+- 内容区可滚动，操作按钮在窗口变窄时换行。工作区使用 [Sunbeam](https://github.com/AstraFoundry/design/blob/65ac772f1528b205d41abc8c147d851a8e3e4c62/packages/web/DESIGN.md) 的浅色、深色令牌，按钮用 `std/base` 提供键盘和无障碍行为。文件选择使用系统对话框。
+- Android 首页把手动操作放在说明下方，曲目和批量页把操作放在底部。每个页面最多一个黄色主操作。唱片、波形和图标由 Asuka Canvas 绘制，不代表播放状态。进度条、开关、复选框和删除确认框采用 `std/base` 的交互语义。同步设置与详情在同一个面板切换，保持同步状态和正在执行的任务。
+- Android 使用 [Asuka 动效](https://asuka.egoist.dev/zh/docs/motion) 让旧内容先淡出，新内容短距离滑入。页面切换只重建可见内容，文件计数更新沿用当前视图。同步超过 100 毫秒才显示进度，避免快速检查时摘要闪烁。所有操作立即执行。系统开启「移除动画」时直接显示目标状态。
+- Android 返回键优先收起同步设置或详情。离开批量结果时恢复先前的曲目，离开单曲预览时由 worker 关闭输入并回收已登记的选择器副本。系统「打开方式」的原件保持不变。
 - 单曲导出时，worker 用 [`NcmError`](../converter/ncm.asuka) 区分输入丢失、源文件变化、目标扩展名不符和输出失败。工作区流程保留错误详情，并提示重新选择源文件、修正文件名或更换保存位置。批量导出逐项记录错误详情，继续处理队列中的其他文件。
 - 批量进度和结果保留原曲目，用户返回后可继续导出该曲目。批量结果保存汇总和原导出目标（桌面目录或音乐库子目录），整批失败时也可重试仍可用的输入。至少一项成功时可在 macOS 打开导出文件夹，后续操作错误会单独显示。
 - Android 只登记文件选择器提供的专属缓存副本。当前曲目、尚未完成的同路径条目和可重试项仍会引用这些副本。每项结束或离开结果页时，worker 尝试释放不再使用的副本。系统「打开方式」传入的文件始终按借用处理。
