@@ -25,10 +25,14 @@ struct Sandbox {
     try await run("git", ["config", "--local", "core.hooksPath", hooks])
   }
 
-  fn install(name: string) throws {
+  fn copyScript(name: string) throws {
     try fs.mkdirAll(path("scripts"))
     try fs.copy("scripts/{name}", to: path("scripts/{name}"))
     try fs.chmod(path("scripts/{name}"), mode: 0o755)
+  }
+
+  fn install(name: string) throws {
+    try copyScript(name)
     try fs.symlink(try fs.abs("scripts/tools"), at: path("scripts/tools"))
   }
 }
@@ -104,6 +108,8 @@ test "check catches fmt listings, failed tests and missing results even on a zer
   defer { try? fs.removeAll(repo.root) }
   try await repo.initialize()
   try repo.install("check")
+  try fs.writeText(repo.path("scripts/check-folders"), text: "#!/bin/sh\nexit 0\n")
+  try fs.chmod(repo.path("scripts/check-folders"), mode: 0o755)
   try fs.writeText(repo.path("app.asuka"), text: "let n = 1\n")
   let cli = (try await repo.run("sh", ["-c", "command -v asuka"])).trim()
   // Run the real reporter, but supply controlled output for the commands it checks.
@@ -131,11 +137,35 @@ test "check catches fmt listings, failed tests and missing results even on a zer
   expect(empty.contains("没有收到测试结果"))
 }
 
+test "Android and full checks catch modified Kotlin glue even with an intact header" {
+  let repo = sandbox()
+  defer { try? fs.removeAll(repo.root) }
+  try await repo.initialize()
+  try repo.install("check")
+  try repo.copyScript("check-folders")
+  try fs.mkdirAll(repo.path("folders/android"))
+  for name in ["folders/folders.asuka", "folders/android/build.gradle.kts"] {
+    try fs.copy(name, to: repo.path(name))
+  }
+  try await repo.run("asuka", ["platform", "generate", "folders"])
+  try await repo.run("./scripts/check-folders")
+  let file = repo.path("folders/android/src/main/kotlin/folders/Folders.asuka.kt")
+  let changed = try fs.readText(file) + "// edited\n"
+  try fs.writeText(file, text: changed)
+  for args in [["android"], ["--full"]] {
+    let output = try await repo.run("./scripts/check", args, ok: false)
+    expect(output.contains("Folders.asuka.kt"))
+    expect(try fs.readText(file) == changed)
+  }
+}
+
 test "Android verification removes the temporary key on failure without touching existing outputs" {
   let repo = sandbox()
   defer { try? fs.removeAll(repo.root) }
   try await repo.initialize()
   try repo.install("verify-android")
+  try fs.mkdirAll(repo.path("scripts/lib"))
+  try repo.copyScript("lib/android.sh")
   for dir in ["assets", "converter", "folders/android", "dist", "tmp", "jdk/bin", "sdk/build-tools/36.0.0"] {
     try fs.mkdirAll(repo.path(dir))
   }
@@ -179,4 +209,67 @@ test "Android verification removes the temporary key on failure without touching
   expect((try fs.readDir(repo.path("tmp"))).isEmpty())
   expect(try fs.readText(repo.path("asuka.toml")) == "original config")
   expect(try fs.readText(repo.path("dist/nnam.apk")) == "original apk")
+}
+
+test "Android QA selects only the emulator and retains recovery data until effective settings match" {
+  let repo = sandbox()
+  defer { try? fs.removeAll(repo.root) }
+  try await repo.initialize()
+  try fs.mkdirAll(repo.path("scripts/lib"))
+  for file in ["android-qa", "lib/android.sh", "lib/qa-device.sh"] { try repo.copyScript(file) }
+  let state = ".scratch/android-qa/emulator-5554"
+  try fs.mkdirAll(repo.path(state))
+  let sdk = repo.path("sdk")
+  try fs.mkdirAll("{sdk}/platform-tools")
+  let adb = "{sdk}/platform-tools/adb"
+  try fs.writeText(adb, text: r"""
+    #!/bin/sh
+    echo "$*" >> calls
+    if [ "$1" = devices ]; then
+      echo "usb-device device transport_id:4"
+      echo "emulator-5554 device transport_id:5"
+      exit 0
+    fi
+    test "$1 $2" = "-t 5" || exit 2
+    shift 2
+    case "$*" in
+      "shell getprop ro.kernel.qemu"|"shell getprop sys.boot_completed") echo 1 ;;
+      "shell am get-current-user") echo 0 ;;
+      "shell settings get secure android_id") echo cafe ;;
+      "shell settings get global animator_duration_scale") echo null ;;
+      "shell cmd uimode night") echo 'Night mode: yes' ;;
+      "shell wm size") printf 'Physical size: 1080x2400\nOverride size: 800x1600\n' ;;
+      "shell pm list packages "*) echo "package:$5" ;;
+      "shell for f in "*) echo '/sdcard/Music/nnam/qa0123456789ab-a (2).mp3' ;;
+      "shell am instrument "*)
+        echo "INSTRUMENTATION_RESULT: device=$SCALE true"
+        echo 'INSTRUMENTATION_RESULT: passed=probe'
+        echo 'INSTRUMENTATION_CODE: -1' ;;
+    esac
+    """)
+  try fs.chmod(adb, mode: 0o755)
+  var env = ["ANDROID_HOME": sdk, "SCALE": "0.0"]
+  let run = "./scripts/android-qa"
+  try await repo.run(run, ["clean", "-d", "usb-device"], extras: env, ok: false)
+  expect(try fs.readText(repo.path("calls")) == "devices -l\n")
+  let entry = repo.path("{state}/device")
+  try fs.writeText(repo.path("{state}/pid"), text: "99999999\n")
+  try fs.writeText(repo.path("{state}/size"), text: "Physical size: 1080x2400\nOverride size: 800x1600\n")
+  try fs.writeText(repo.path("{state}/modified"), text: "1.0 true\n")
+  try fs.writeText(entry, text: "dead 0123456789ab 800x1600 yes null\n")
+  try await repo.run(run, ["clean"], extras: env, ok: false)
+  expect(!(try fs.readText(repo.path("calls"))).contains("settings put"))
+  try fs.writeText(entry, text: "cafe 0123456789ab 800x1600 yes null\n")
+  try await repo.run(run, ["clean"], extras: env, ok: false)
+  expect(fs.exists(entry))
+  expect(!(try fs.readText(repo.path("calls"))).contains("uninstall"))
+  env["SCALE"] = "1.0"
+  try await repo.run(run, ["clean"], extras: env)
+  expect(!fs.exists(repo.path(state)))
+  let calls = try fs.readText(repo.path("calls"))
+  for command in ["settings put global animator_duration_scale 1.0", "settings delete global animator_duration_scale",
+    "wm size 800x1600", "cmd uimode night yes", "uninstall com.isshikisenn.nnam.qa.q0123456789ab",
+    "rm '/sdcard/Music/nnam/qa0123456789ab-a (2).mp3'"] {
+    expect(calls.contains(command))
+  }
 }

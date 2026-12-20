@@ -21,6 +21,8 @@ for arg in "$@"; do
   esac
 done
 
+if [ "$target" != mac ]; then ./scripts/check-folders; fi
+
 # The default test target is iOS. Always test both the app and its converter package.
 set -- "check --json${target:+ -t $target}"
 for platform in ${target:-ios android mac}; do

@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <intent><action android:name="android.intent.action.OPEN_DOCUMENT_TREE" /></intent>
+    </queries>
+    <application>
+        <activity android:name="folders.Cover" android:exported="false" />
+    </application>
+    <instrumentation
+        android:name="folders.WorkspaceQA"
+        android:targetPackage="${applicationId}" />
+</manifest>

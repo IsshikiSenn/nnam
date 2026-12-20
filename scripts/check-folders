@@ -1,0 +1,22 @@
+#!/bin/sh
+# Asuka 0.3.3 accepts a hand-edited body if the generated header is current.
+set -eu
+cd "$(dirname "$0")/.."
+asuka platform generate --check folders
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/nnam-glue.XXXXXXXX")
+trap 'rm -r -- "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -p "$tmp/folders/android"
+cp folders/*.asuka "$tmp/folders/"
+cp folders/android/build.gradle.kts "$tmp/folders/android/"
+if ! (cd "$tmp" && asuka platform generate folders) > "$tmp/generate.log" 2>&1; then
+  cat "$tmp/generate.log" >&2
+  exit 1
+fi
+file=folders/android/src/main/kotlin/folders/Folders.asuka.kt
+if ! cmp -s "$file" "$tmp/$file"; then
+  echo "$file 和重新生成的内容不一致。请移走该文件，再运行 asuka platform generate folders。" >&2
+  exit 1
+fi
+echo '通过  folders Kotlin 生成文件'

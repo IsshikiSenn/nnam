@@ -1,0 +1,152 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+. scripts/lib/android.sh
+. scripts/lib/qa-device.sh
+
+fail() { echo "$*" >&2; exit 1; }
+usage() {
+  echo 'usage: ./scripts/android-qa sync|layout|motion|all|clean [-d emulator-5554]'
+  echo '仅操作模拟器。截图和录屏保存在 .scratch/android-qa/，clean 恢复中断的验收。'
+}
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  sync|layout|motion|all|clean) mode=$1; shift ;;
+  *) usage >&2; exit 2 ;;
+esac
+serial=''
+if [[ $# == 2 && $1 == -d ]]; then serial=$2; elif [[ $# != 0 ]]; then usage >&2; exit 2; fi
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/nnam-qa.XXXXXXXX")
+tmp=$(cd "$tmp" && pwd -P)
+locked=false
+finish() {
+  local code=$?
+  trap - EXIT
+  trap '' INT TERM HUP
+  if $locked; then
+    if restore_run; then
+      rm -r -- "$state"
+    else
+      echo "还原未完成，保留记录。请连接同一模拟器后重试 ./scripts/android-qa clean -d $serial" >&2
+      code=1
+    fi
+  fi
+  rm -r -- "$tmp"
+  exit "$code"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM HUP
+
+if [[ "$mode" == clean ]]; then
+  adb=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}/platform-tools/adb
+  [[ -x "$adb" ]] || adb=adb
+else
+  android_sdk
+  adb=$sdk/platform-tools/adb
+fi
+select_emulator
+state=".scratch/android-qa/$serial"
+mkdir -p .scratch/android-qa
+if [[ "$mode" == clean ]]; then
+  [[ -d "$state" ]] || { echo "没有待还原的 $serial 验收。"; exit 0; }
+  pid=$(cat "$state/pid")
+  [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null || fail '验收仍在执行，不能清理。'
+else
+  mkdir "$state" || fail "已有验收记录。中断后运行 ./scripts/android-qa clean -d $serial"
+fi
+echo $$ > "$state/pid"
+locked=true
+if [[ "$mode" == clean ]]; then exit 0; fi
+
+token=$(od -An -N6 -tx1 /dev/urandom | tr -d '[:space:]')
+run_paths
+echo "模拟器  $serial    验收编号  $token"
+copy_android_project
+sed "s/^id = .*/id = \"$package\"/" asuka.toml > "$project/asuka.toml"
+cp scripts/qa/AndroidManifest.xml "$project/folders/android/src/main/"
+cp scripts/qa/WorkspaceQA.kt "$project/folders/android/src/main/kotlin/folders/"
+build_android_apk
+[[ "$("$tools/aapt2" dump packagename "$apk")" == "$package" ]] || fail 'APK 包名不是隔离测试包。'
+existing=$(shell pm list packages "$package")
+[[ -z "$existing" ]] || fail '测试包名冲突。'
+shell "test ! -e '$source_dir'"
+check_media
+save_device
+device install "$apk"
+instrument probe
+echo "$observed" > "$state/modified"
+shell settings put global animator_duration_scale 1.0
+shell cmd uimode night no
+shell wm size 412dpx915dp
+sleep .7
+
+# Reuse the app tests' synthetic single-frame fixture. No personal music is read.
+sed -n '/^let singleFrameNcmHex =/,/^$/p' app_test.asuka |
+  sed -n 's/.*"\([a-f0-9]*\)".*/\1/p' | xxd -r -p > "$tmp/sample"
+[[ $(wc -c < "$tmp/sample") -eq 151 ]] || fail '单帧样本长度有变化。'
+sample() {
+  printf "$1" | dd of="$tmp/sample" bs=1 seek=150 conv=notrunc 2>/dev/null
+  device push "$tmp/sample" "$source_dir/$2" >/dev/null
+}
+shell "mkdir '$source_dir' && mkdir '$source_dir/sub' && echo invalid > '$source_dir/qa$token-bad.ncm'"
+sample '\000' "qa$token-a.ncm"
+sample '\001' "qa$token-b.ncm"
+sample '\001' "sub/qa$token-b.ncm"
+instrument enroll
+check_media "$music-a.mp3" "$music-b.mp3"
+instrument restart
+check_media "$music-a.mp3" "$music-b.mp3"
+sample '\002' next.bin
+instrument upgrade
+check_media "$music-a.mp3" "$music-b.mp3" "$music-a (1).mp3"
+
+collect() {
+  mkdir -p "$results"
+  device pull "/sdcard/Android/data/$package/files/$1" "$results/$1"
+  [[ -s "$results/$1" ]] || fail "验收产物为空 $1"
+}
+
+if [[ "$mode" == layout || "$mode" == all ]]; then
+  instrument light
+  collect light.png
+  collect settings.png
+  shell cmd uimode night yes
+  sleep .7
+  instrument dark
+  collect dark.png
+  shell cmd uimode night no
+  shell wm size 320dpx672dp
+  sleep .7
+  instrument narrow
+  collect narrow.png
+  shell wm size 760dpx360dp
+  sleep .7
+  instrument landscape
+  collect landscape.png
+  collect landscape-sync.png
+  shell wm size 412dpx915dp
+  sleep .7
+fi
+if [[ "$mode" == motion || "$mode" == all ]]; then
+  instrument motion
+  normal_frames=$frames
+  collect motion.mp4
+  shell settings put global animator_duration_scale 0
+  sleep .7
+  instrument reduced
+  collect reduced.mp4
+  [[ "$normal_frames" =~ ^[0-9]+$ && "$frames" =~ ^[0-9]+$ &&
+      "$normal_frames" -gt "$frames" && "$frames" -gt 0 ]] || fail '普通过渡未比关闭动画时绘制更多帧，请核对录屏。'
+fi
+if [[ "$mode" == sync || "$mode" == all ]]; then
+  # An edited output must survive confirmation. Restore the synthetic frame in place.
+  shell "printf '\\001' | dd of='$music-a.mp3' bs=1 seek=0 conv=notrunc"
+  instrument protected
+  check_media "$music-a.mp3" "$music-b.mp3" "$music-a (1).mp3"
+  shell "printf '\\377' | dd of='$music-a.mp3' bs=1 seek=0 conv=notrunc"
+  instrument cleanup
+  check_media "$music-a (1).mp3" "$music-b.mp3"
+  shell "test -s '$source_dir/qa$token-a.ncm'"
+fi
+if [[ -d "$results" ]]; then echo "验收产物  $results"; fi

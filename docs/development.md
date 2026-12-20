@@ -9,7 +9,7 @@
 | 命令 | 范围 |
 | --- | --- |
 | `./scripts/check` | 全目标类型检查，运行默认 iOS、Android 和 macOS 的应用与转换包测试，以及仓库工具测试 |
-| `./scripts/check android` | Android 类型检查和两个包的测试 |
+| `./scripts/check android` | Kotlin 生成文件核对、Android 类型检查和两个包的测试 |
 | `./scripts/check mac` | macOS 类型检查和两个包的测试 |
 | `./scripts/check --full` | 完整回归。也可以组合成 `./scripts/check android --full` |
 
@@ -27,7 +27,7 @@ git config --local core.hooksPath .githooks
 
 Shell 入口确定检查范围，独立的 [Asuka 工具包](../scripts/tools) 解析测试结果、Markdown 链接和 Android 清单。可单独运行 `./scripts/check-links` 检查文档，或运行 `asuka test -t mac --no-cache scripts/tools` 验证工具。工具测试会在临时 Git 仓库里检查 hooks，使用样例验证 APK 规则。由于 Shell 文件不参与 Asuka 测试缓存判断，工具测试始终禁用缓存。
 
-[GitHub Actions](../.github/workflows/check.yml) 在推送和 Pull Request 时使用 macOS 运行 `./scripts/check --full`。这一步不连接手机，也不需要 Android SDK 或发布签名。
+[GitHub Actions](../.github/workflows/check.yml) 在推送和 Pull Request 时使用 macOS 运行 `./scripts/check --full`。全目标和 Android 检查都会先执行 [`scripts/check-folders`](../scripts/check-folders)。它先检查平台声明是否过期，再在空目录生成 Kotlin 文件并逐字节比较，能发现保留原文件头的手改。检查不会改写工作区，不需要设备、Android SDK 或发布签名。
 
 ## 回归测试
 
@@ -42,7 +42,7 @@ Shell 入口确定检查范围，独立的 [Asuka 工具包](../scripts/tools) �
 | 工作区流程 | [`app_test.asuka`](../app_test.asuka) 和 [`app_desktop_test.asuka`](../app_desktop_test.asuka) 覆盖读取时拒绝新打开请求、读取完成后恢复导出、通过系统打开切换曲目、导入区的拖入提示、同名进度项、取消目录选择和单曲保存、批量结果及返回原曲目、换曲读取失败，以及系统打开无效文件后仍可访问成功批次的导出目录。批量重试覆盖只处理失败项、原目录复用（含整批失败）、本轮进度、原顺序合并、重复路径、更新失败原因、异常退出恢复和全成功后隐藏入口。单曲导出还覆盖后缀错误、目标写入失败、源文件变更的恢复提示，以及重新导入后导出。 |
 | Android 音乐库 | [`app_android_test.asuka`](../app_android_test.asuka) 验证单曲、取消选曲、混合批量、重试前副本丢失、清理范围和进度。[`music_export_test.asuka`](../converter/music_export_test.asuka) 验证 MP3 和 FLAC 参数、同名并发、超长文件名、延迟发布、取消、暂存写入失败与清理失败。 |
 
-Android 文件夹同步的回归入口是 [`sync_android_test.asuka`](../sync_android_test.asuka)。用 `asuka test -t android --run 'Folder sync'` 检查设置、跨来源去重、发布中断、坏文件、完整检查、暂停和旧版清理。测试替换系统存储边界，使用本机 SQLite 和转换 worker。修改 [平台声明](../folders/folders.asuka) 后运行 `asuka platform generate folders` 并提交生成的 Kotlin 文件。用 `asuka platform generate --check folders` 检查一致性。
+Android 文件夹同步的回归入口是 [`sync_android_test.asuka`](../sync_android_test.asuka)。用 `asuka test -t android --run 'Folder sync'` 检查设置、跨来源去重、发布中断、坏文件、完整检查、暂停和旧版清理。测试替换系统存储边界，使用本机 SQLite 和转换 worker。修改 [平台声明](../folders/folders.asuka) 后运行 `asuka platform generate folders` 并提交生成的 Kotlin 文件。用 `./scripts/check-folders` 单独核对生成结果。
 
 在 macOS 上单独验证流式和批量导出时，可以按测试名称筛选。
 
@@ -64,6 +64,7 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 | --- | --- |
 | 测试宿主中的 Android 回归 | `./scripts/check android --full` |
 | 临时签名构建和清单检查 | [`./scripts/verify-android`](../scripts/verify-android) |
+| 隔离模拟器验收 | [`./scripts/android-qa all`](../scripts/android-qa)，详见[模拟器验收](#模拟器验收) |
 | 真机调试 | `./scripts/android dev`，可加 `-d <设备序列号>` |
 | 使用本地发布签名构建 APK | `./scripts/android build --apk` |
 
@@ -78,6 +79,24 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 - worker 方法内部不能等待异步平台调用。让 worker 完成本地写入，由外层异步函数等待系统保存，见 [`exportMusic`](../converter/music_export.asuka)。
 - Android 文件选择器返回缓存副本，系统「打开方式」可能指向原件。只清理能确认属于本次选择的副本。
 - Android 不支持 `dialog.save` 和 `dialog.chooseFolder`。`dialog.fake()` 可以模拟两者成功，因此测试还需断言没有请求这些对话框。
+
+### 模拟器验收
+
+启动并解锁 Android Studio 手机模拟器，使用主用户、系统文件选择器和中文或英文界面。运行期间请保持模拟器空闲，尤其是录屏时。脚本会临时修改整个模拟器的显示尺寸、深色模式和动画倍率。只连接一台在线模拟器时可省略设备参数，多台时在子命令后加 `-d emulator-5554`。USB 真机不会被选中。
+
+| 命令 | 验收内容 |
+| --- | --- |
+| `./scripts/android-qa all` | 一次构建跑完同步、布局、动效和清理验证 |
+| `./scripts/android-qa sync` | 目录授权、取消与启用、重复与坏文件、冷启动、递归开关、完整检查、回前台更新、旧版误删保护与确认删除 |
+| `./scripts/android-qa layout` | 浅色、深色、设置、320 dp 窄屏、横屏和滚动后截图 |
+| `./scripts/android-qa motion` | 用 1 倍和关闭动画两种设置录制设置、详情和清理弹框，比较工作区绘制帧数 |
+| `./scripts/android-qa clean` | 设备断连或进程意外退出后，在原模拟器重试恢复和清理 |
+
+每轮复用 [临时 APK 构建步骤](../scripts/lib/android.sh)，只在副本中设置随机包名、加入 [验收驱动](../scripts/qa/WorkspaceQA.kt)。脚本从应用测试读取合成单帧样本，在 `Download/nnam-qa-<编号>` 创建来源，检查 `Music/nnam/` 中带本轮编号的输出。布局和动效也会先建立这份同步记录。驱动按前台包名、窗口和控件执行操作，只有授权步骤允许系统文件选择器接收操作。正式应用不包含验收驱动。
+
+产物保存在 `.scratch/android-qa/<编号>/`。帧数比较能发现整段动画消失，文字重叠、裁切和过渡节奏仍需按[工作区验收](#android-工作区验收)查看截图和录屏。
+
+正常退出、失败或收到中断信号时，脚本恢复显示设置，核对系统读数和应用实际读取的动画、深色状态，再卸载测试包并清理样本。恢复未完成时会保留 `.scratch/android-qa/<设备序列号>/`，请保留该目录，重新连接原模拟器后运行 `clean`。该命令不删除本地截图和录屏。
 
 ### 设备验收
 
