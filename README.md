@@ -19,10 +19,10 @@ nnam is an independent third-party tool with no affiliation with NetEase Cloud M
 
 ## Quick start
 
-Running from source on macOS with Apple silicon requires Asuka 0.3.3 and the Xcode Command Line Tools. Install the command-line tools with `xcode-select --install`. Download or clone this repository, then run the following commands from its root.
+Running from source on macOS with Apple silicon requires Asuka 0.3.4 and the Xcode Command Line Tools. Install the command-line tools with `xcode-select --install`. Download or clone this repository, then run the following commands from its root.
 
 ```sh
-curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.3 sh
+curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.4 sh
 asuka dev
 ```
 
@@ -37,7 +37,9 @@ asuka doctor -t android
 
 Choose a file or open it with nnam to preview a track. Tap **导出 MP3** or **导出 FLAC** to save it. Tap **返回导入** or use Android Back to close the preview. **批量导出…** starts immediately after selection. Both save to `Music/nnam/`. Android keeps existing files and handles duplicate names. The header shows the save location. The results list shows each source file and its outcome. Drag and drop is disabled on Android.
 
-Only files received from the picker count toward a batch. An invalid extension or a missing input requires a new selection. **重试失败项** reprocesses other failed items in the current session. A track counts as successful once the music library accepts it. Allow room for temporary copies. Interrupted manual batches do not resume after restarting the app.
+Batch results appear 30 at a time. Tap **显示更多** to see the next 30. For larger batches with both successes and failures, tap **仅看失败** to see failed files with their original numbers. **重试失败项** retries eligible files from the entire batch, including rows you haven't expanded.
+
+Only files received from the picker count toward a batch. An invalid extension or a missing input requires a new selection. A track counts as successful once the music library accepts it. Allow room for temporary copies. Interrupted manual batches do not resume after restarting the app.
 
 ### Folder sync
 

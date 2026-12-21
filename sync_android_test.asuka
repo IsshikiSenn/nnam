@@ -126,6 +126,27 @@ test "Folder sync offers old versions only after successful updates with no rema
   expect(removed == ["content://media/1"] && sync.candidates.isEmpty() && serial == 2)
 }
 
+test "Folder sync looks up the replacement once per source with eligible old versions" {
+  let entries = [
+    SourceEntry(file: fixtureSource("a.ncm"), digest: "new", old: ["protected", "gone", "pending", "one", "two"]),
+    SourceEntry(file: fixtureSource("b.ncm"), digest: "protected", old: ["one", "retired"]),
+    SourceEntry(file: fixtureSource("c.ncm"), digest: "other", old: ["three"]),
+    SourceEntry(file: fixtureSource("d.ncm"), digest: "unconfirmed", old: ["four", "five"]),
+    SourceEntry(file: fixtureSource("e.ncm"), digest: "fresh"),
+  ]
+  var reads: [string] = []
+  let pairs = try await oldAudio(entries, previous: [:], recursive: true, lookup: digest => {
+    reads.push(digest)
+    if digest == "gone" { return none }
+    let media = Media(uri: "content://media/{digest}", name: "{digest}.mp3", digest: digest, size: 72)
+    return SyncVersion(digest: digest, media: media, warnings: [],
+      pending: digest == "pending" || digest == "unconfirmed", retired: digest == "retired")
+  })
+  expect(pairs.map(pair => pair.old.digest) == ["one", "two", "three"])
+  expect(pairs.map(pair => pair.replacement.digest) == ["new", "new", "other"])
+  expect(reads == ["gone", "pending", "one", "new", "two", "retired", "three", "other", "four", "unconfirmed"])
+}
+
 component SyncTestHost(files: FolderIO, path: string) {
   provide WorkspaceTheme(dark: false)
   FolderPanel(WorkspaceFlow(), files: files, database: path)

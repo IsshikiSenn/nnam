@@ -2,6 +2,67 @@ import platform/dialog
 import platform/fs
 import platform/random
 import std/encoding
+import ./converter.{NcmBatchResult, NcmExportResult}
+
+test "Android batch pages keep original numbers and retry failures beyond the first page" {
+  let saved = NcmExportResult(destination: .music(uri: "content://media/1", folder: "nnam"), warnings: [])
+  var items: [NcmBatchResult] = []
+  for i in 1..61 {
+    items.push(NcmBatchResult(input: "song-{i}.ncm", outcome: .exported(saved)))
+  }
+  items[30] = NcmBatchResult(input: "song-1.ncm", outcome: .failed("空间不足"))
+  items[60] = NcmBatchResult(input: "missing.ncm", outcome: .needsReselection("请重新选择"))
+  var flow = WorkspaceFlow()
+  flow.beginBatch(total: items.count())
+  flow.finishOperation(.batch(items: items, target: .music("nnam")))
+  let result = flow.page.batchResult() else { throw Error("Expected batch results") }
+  let screen = mount(PhoneResult(result), provide: WorkspaceTheme(dark: false))
+  screen.expect("批量导出完成，成功 59 个，失败 2 个")
+  screen.expect("30 · song-30.ncm")
+  screen.expectNo("31 · song-1.ncm")
+  screen.tap("仅看失败")
+  screen.expectNo("1 · song-1.ncm")
+  screen.expect("31 · song-1.ncm")
+  screen.expect("导出失败：空间不足")
+  screen.expect("61 · missing.ncm")
+  screen.expect("请重新选择")
+  screen.expectNo("显示更多")
+  screen.tap("查看全部")
+  screen.expect("1 · song-1.ncm")
+  screen.tap("显示更多")
+  screen.expect("31 · song-1.ncm")
+  screen.expect("60 · song-60.ncm")
+  screen.expectNo("61 · missing.ncm")
+  screen.tap("显示更多")
+  screen.expect("61 · missing.ncm")
+  screen.expectNo("显示更多")
+  expect(flow.beginBatchRetry()?.paths == ["song-1.ncm"])
+}
+
+test "Android batch pages also limit failures that require reselection" {
+  let saved = NcmExportResult(destination: .music(uri: "content://media/1", folder: "nnam"), warnings: ["标签警告"])
+  var items = [NcmBatchResult(input: "saved.ncm", outcome: .exported(saved))]
+  for i in 1..31 {
+    items.push(NcmBatchResult(input: "missing-{i}.ncm", outcome: .needsReselection("请重新选择")))
+  }
+  var flow = WorkspaceFlow()
+  flow.beginBatch(total: items.count())
+  flow.finishOperation(.batch(items: items, target: .music("nnam")))
+  let result = flow.page.batchResult() else { throw Error("Expected batch results") }
+  expect(!result.canRetry)
+  let screen = mount(PhoneResult(result), provide: WorkspaceTheme(dark: false))
+  screen.tap("仅看失败")
+  screen.expectNo("标签警告")
+  screen.expect("31 · missing-30.ncm")
+  screen.expectNo("32 · missing-31.ncm")
+  screen.tap("显示更多")
+  screen.expect("32 · missing-31.ncm")
+  screen.expectNo("显示更多")
+  screen.tap("查看全部")
+  screen.expect("标签警告")
+  screen.expectNo("31 · missing-30.ncm")
+  screen.expect("显示更多")
+}
 
 test "Android single export uses the music library and releases the staged file" {
   let root = fs.join([fs.tempDir(), "nnam-single-{random.uuid()}"])

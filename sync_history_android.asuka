@@ -116,8 +116,8 @@ struct OldAudio {
 
 // Consider replacement at the same location only. An absent source by itself
 // cannot nominate an output. With recursion off, protect known nested copies.
-async fn oldAudio(db: sqlite.DB, entries: [SourceEntry], previous: [string: SourceEntry],
-  recursive: bool) throws -> [OldAudio] {
+async fn oldAudio(entries: [SourceEntry], previous: [string: SourceEntry], recursive: bool,
+  lookup: async fn(string) throws -> SyncVersion?) throws -> [OldAudio] {
   var protected: [string: bool] = [:]
   for entry in entries {
     protected[entry.digest] = true
@@ -131,11 +131,15 @@ async fn oldAudio(db: sqlite.DB, entries: [SourceEntry], previous: [string: Sour
   var result: [OldAudio] = []
   for entry in entries {
     if !entry.issue.isEmpty() { continue }
+    // All old versions at this location share the same replacement.
+    var current: SyncVersion? = none
     for digest in entry.old {
       if protected[digest] == true { continue }
-      let old = try await versionFor(db, digest: digest) else { continue }
-      let replacement = try await versionFor(db, digest: entry.digest) else { continue }
-      if old.retired || old.pending || replacement.retired || replacement.pending { continue }
+      let old = try await lookup(digest) else { continue }
+      if old.retired || old.pending { continue }
+      if current == none { current = try await lookup(entry.digest) }
+      let replacement = current else { break }
+      if replacement.retired || replacement.pending { break }
       protected[digest] = true
       result.push(OldAudio(old: old, replacement: replacement))
     }

@@ -16,6 +16,9 @@ struct PhoneCopy {
   embedded: string = "含内嵌封面"
   progress: string = "正在批量导出"
   results: string = "批量导出结果"
+  failuresOnly: string = "仅看失败"
+  showAll: string = "查看全部"
+  more: string = "显示更多"
   exporting: string = "正在处理"
   batchLabel: string = "批量导出进度"
 
@@ -60,7 +63,6 @@ struct SyncCopy {
   keep: string = "原始 NCM 和新版音频都会保留。此操作无法撤销。"
   removed: string = "已清理所选旧版。"
   removeFailed: string = "部分旧版未能核实或删除，请重新同步后检查。"
-  more: string = "显示更多"
   empty: string = "本次没有文件详情。"
   inaccessible: string = "无法访问该文件夹，请重新选择。"
   denied: string = "无法保留新文件夹的读取授权，请重新选择。"

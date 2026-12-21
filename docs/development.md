@@ -75,7 +75,7 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 ### Asuka 平台差异
 
 - 默认 `asuka test` 以 iOS 为目标。带 `_android_test.asuka` 和 `_desktop_test.asuka` 后缀的用例需要对应目标。Asuka 按包运行测试。
-- 0.3.3 仍会检查 `@target` 分支内引用的名字。在平台专用文件里提供同名入口，例如 [Android](../music_android.asuka) 和[桌面](../music_desktop.asuka) 的 `exportBindings()`。
+- 0.3.4 仍会检查 `@target` 分支内引用的名字。在平台专用文件里提供同名入口，例如 [Android](../music_android.asuka) 和[桌面](../music_desktop.asuka) 的 `exportBindings()`。
 - worker 方法内部不能等待异步平台调用。让 worker 完成本地写入，由外层异步函数等待系统保存，见 [`exportMusic`](../converter/music_export.asuka)。
 - Android 文件选择器返回缓存副本，系统「打开方式」可能指向原件。只清理能确认属于本次选择的副本。
 - Android 不支持 `dialog.save` 和 `dialog.chooseFolder`。`dialog.fake()` 可以模拟两者成功，因此测试还需断言没有请求这些对话框。
@@ -92,6 +92,8 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 | `./scripts/android-qa motion` | 用 1 倍和关闭动画两种设置录制设置、详情和清理弹框，比较工作区绘制帧数 |
 | `./scripts/android-qa clean` | 设备断连或进程意外退出后，在原模拟器重试恢复和清理 |
 
+[模拟器脚本](../scripts/lib/qa-device.sh) 从选定的模拟器读取 `ro.product.cpu.abilist`，按设备顺序取 Asuka 支持的第一个 ABI（`arm64-v8a`、`armeabi-v7a` 或 `x86_64`），用 `--apk --abi` 只构建该架构。读取失败、列表为空或没有匹配项时回退到全架构。`./scripts/verify-android` 和 `./scripts/android build --apk` 仍默认构建全部架构。
+
 每轮复用 [临时 APK 构建步骤](../scripts/lib/android.sh)，只在副本中设置随机包名、加入 [验收驱动](../scripts/qa/WorkspaceQA.kt)。脚本从应用测试读取合成单帧样本，在 `Download/nnam-qa-<编号>` 创建来源，检查 `Music/nnam/` 中带本轮编号的输出。布局和动效也会先建立这份同步记录。驱动按前台包名、窗口和控件执行操作，只有授权步骤允许系统文件选择器接收操作。正式应用不包含验收驱动。
 
 产物保存在 `.scratch/android-qa/<编号>/`。帧数比较能发现整段动画消失，文字重叠、裁切和过渡节奏仍需按[工作区验收](#android-工作区验收)查看截图和录屏。
@@ -107,6 +109,8 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 在浅色和深色下分别查看首页、同步设置、详情、单曲预览和批量结果。以 320 dp 宽度和横屏核对长文件名换行、按钮可达性和滚动。用 Tab 检查焦点，用空格切换自动同步。开启减少动态效果后不应有按压缩放。打开同步详情后，返回键应先收起详情。离开曲目页时，检查系统打开的源文件仍在。
 
 用 `asuka test -t android --run 'Android phone preview'` 检查选择器副本回收与系统原件保留。用 `asuka test -t android --run 'Folder sync asks'` 验证快速切换详情、设置和返回时不会重复扫描。清理旧版时还要在设备上分别检查取消和确认的结果。
+
+用 `asuka test -t android --run 'Android batch pages'` 检查第 31 条和第 61 条结果、重复路径、失败筛选和整批重试范围。用 `asuka test -t android --run 'Folder sync looks'` 检查多个旧版共用一次新版查询，以及受保护、已清理和待发布版本的处理。
 
 在系统动画倍率为 1 倍时，来回切换首页、同步设置和详情，检查顶部标识和保存路径保持稳定。在过渡结束前返回，确认旧内容消失且按钮仍然可用。检查单曲预览、批量进度和结果的切换，进度数字变化时整页不应再次入场。打开并取消清理确认框，确认遮罩随弹框一起消失。开启系统「移除动画」后重复操作，页面和弹框应直接显示最终状态。
 

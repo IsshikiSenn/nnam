@@ -23,6 +23,24 @@ select_emulator() {
   [[ "$device_id" =~ ^[0-9a-f]{1,16}$ ]] || fail '无法识别模拟器。'
 }
 
+# The emulator orders its ABIs by preference. Only pass names Asuka accepts.
+build_emulator_apk() {
+  local list abi
+  if list=$(shell getprop ro.product.cpu.abilist); then
+    list=${list%$'\r'}
+    while IFS= read -r abi; do
+      case "$abi" in
+        arm64-v8a|armeabi-v7a|x86_64)
+          echo "验收 APK 架构  $abi"
+          build_android_apk --abi "$abi"
+          return ;;
+      esac
+    done <<< "${list//,/$'\n'}"
+  fi
+  echo '未识别模拟器架构，构建全架构验收 APK。'
+  build_android_apk
+}
+
 # "am instrument" can exit zero when the test itself failed.
 instrument() {
   local step=$1 result

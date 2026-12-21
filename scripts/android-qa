@@ -66,7 +66,7 @@ copy_android_project
 sed "s/^id = .*/id = \"$package\"/" asuka.toml > "$project/asuka.toml"
 cp scripts/qa/AndroidManifest.xml "$project/folders/android/src/main/"
 cp scripts/qa/WorkspaceQA.kt "$project/folders/android/src/main/kotlin/folders/"
-build_android_apk
+build_emulator_apk
 [[ "$("$tools/aapt2" dump packagename "$apk")" == "$package" ]] || fail 'APK 包名不是隔离测试包。'
 existing=$(shell pm list packages "$package")
 [[ -z "$existing" ]] || fail '测试包名冲突。'

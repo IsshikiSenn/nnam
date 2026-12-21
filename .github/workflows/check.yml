@@ -15,7 +15,7 @@ jobs:
       - name: Install Asuka
         shell: bash
         run: |
-          curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.3 sh
+          curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.4 sh
           echo "$HOME/.asuka/bin" >> "$GITHUB_PATH"
       - name: Check formatting, links, types, app, converter and repository tools
         run: ./scripts/check --full

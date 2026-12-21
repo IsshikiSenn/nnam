@@ -36,7 +36,7 @@ build_android_apk() {
     keytool -genkeypair -alias "$ASUKA_KEY_ALIAS" -keystore "$ASUKA_KEYSTORE" -storetype PKCS12 \
       -storepass:env ASUKA_KEYSTORE_PASSWORD -keyalg RSA -keysize 2048 -validity 1 \
       -dname 'CN=nnam local verification'
-    ./scripts/android build --apk --quiet
+    ./scripts/android build --apk --quiet "$@"
   )
 
   apk="$project/dist/nnam.apk"

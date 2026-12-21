@@ -15,7 +15,7 @@ async fn formatted(files: [string]) throws -> bool {
   if sources.isEmpty() { throw Error("未找到 Asuka 源文件") }
   let result = try await command.run("asuka", ["fmt", "-l"] + sources)
   if !result.errorText().isEmpty() { eprint(result.errorText()) }
-  // Asuka 0.3.3 also exits zero when it lists files.
+  // Asuka also exits zero when it lists files.
   if !result.text().trim().isEmpty() {
     eprint("请用 asuka fmt -w 格式化以下文件\n{result.text().trimEnd()}")
     return false

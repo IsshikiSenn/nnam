@@ -26,6 +26,7 @@ struct WorkspaceBatchResult {
   items: [NcmBatchResult]
   target: BatchTarget
   summary: ExportFeedback
+  failed: int
   canRetry: bool
 }
 
@@ -259,7 +260,7 @@ struct WorkspaceFlow {
     let summary = ExportFeedback(message: "批量导出完成，成功 {succeeded} 个，失败 {failed} 个",
       details: if !canRetry { [] } else { ["请查看失败原因，处理后可重试失败项。"] },
       destination: destination)
-    let result = WorkspaceBatchResult(items: items, target: target, summary: summary, canRetry: canRetry)
+    let result = WorkspaceBatchResult(items: items, target: target, summary: summary, failed: failed, canRetry: canRetry)
     page = .batchResults(retainedTrack: input, result: result)
     return summary
   }

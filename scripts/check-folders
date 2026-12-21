@@ -1,5 +1,5 @@
 #!/bin/sh
-# Asuka 0.3.3 accepts a hand-edited body if the generated header is current.
+# Asuka accepts a hand-edited body if the generated header is current.
 set -eu
 cd "$(dirname "$0")/.."
 asuka platform generate --check folders

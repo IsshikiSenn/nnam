@@ -1,6 +1,6 @@
 import platform/fs
 import std/base
-import ./converter.{NcmSummary}
+import ./converter.{NcmBatchResult, NcmSummary}
 
 style phoneCard {
   use theme: WorkspaceTheme
@@ -331,8 +331,17 @@ component PhoneProgress(progress: BatchProgress) {
   }
 }
 
+let batchPageSize = 30
+
 component PhoneResult(result: WorkspaceBatchResult) {
-  use theme: WorkspaceTheme
+  state failuresOnly(result) = false
+  state limit(result, failuresOnly) = batchPageSize
+  let total = result.items.count()
+  let count = if failuresOnly { result.failed } else { total }
+  // Keep the original position even when the same input appears more than once.
+  let indices = if failuresOnly {
+    (0..<total).lazy().filter(i => !result.items[i].outcome.succeeded()).take(limit).toArray()
+  } else { 0..<min(total, limit) }
   Column {
     gap: 16
     Text(phoneText.results) { style: phoneTitle }
@@ -340,34 +349,47 @@ component PhoneResult(result: WorkspaceBatchResult) {
     for (index, text) in result.summary.details.enumerated() key index {
       Text(text) { style: phoneNote }
     }
+    if total > batchPageSize && result.failed > 0 && result.failed < total {
+      PhoneButton(if failuresOnly { phoneText.showAll } else { phoneText.failuresOnly }) {
+        on press { failuresOnly = !failuresOnly }
+      }
+    }
     Column {
       style: phoneCard
-      for (i, item) in result.items.enumerated() key (i, item.input) {
-        if i > 0 { Hairline() }
-        Row {
-          gap: 10
-          if let .exported(_) = item.outcome {
-            PhoneIcon(.tick, theme.success)
-          } else {
-            PhoneIcon(.warning, theme.danger)
-          }
-          Column {
-            gap: 6
-            grow: 1
-            minWidth: 0
-            Text("{i + 1} · {fs.base(item.input)}") { style: phoneBody; selectable: true }
-            match item.outcome {
-              .exported(saved) => {
-                Text(phoneText.saved) { style: phoneNote; selectable: true }
-                for (idx, warning) in saved.warnings.enumerated() key idx {
-                  Text(warning) { style: phoneNote; selectable: true }
-                }
-              }
-              .failed(reason) => Text(phoneText.failure(reason)) { style: phoneNote; selectable: true }
-              .needsReselection(reason) => Text(reason) { style: phoneNote; selectable: true }
-            }
+      for (position, i) in indices.enumerated() key (i, result.items[i].input) {
+        if position > 0 { Hairline() }
+        PhoneResultRow(i, result.items[i])
+      }
+    }
+    if count > limit {
+      PhoneButton(phoneText.more) { on press { limit += batchPageSize } }
+    }
+  }
+}
+
+component PhoneResultRow(i: int, item: NcmBatchResult) {
+  use theme: WorkspaceTheme
+  Row {
+    gap: 10
+    if let .exported(_) = item.outcome {
+      PhoneIcon(.tick, theme.success)
+    } else {
+      PhoneIcon(.warning, theme.danger)
+    }
+    Column {
+      gap: 6
+      grow: 1
+      minWidth: 0
+      Text("{i + 1} · {fs.base(item.input)}") { style: phoneBody; selectable: true }
+      match item.outcome {
+        .exported(saved) => {
+          Text(phoneText.saved) { style: phoneNote; selectable: true }
+          for (idx, warning) in saved.warnings.enumerated() key idx {
+            Text(warning) { style: phoneNote; selectable: true }
           }
         }
+        .failed(reason) => Text(phoneText.failure(reason)) { style: phoneNote; selectable: true }
+        .needsReselection(reason) => Text(reason) { style: phoneNote; selectable: true }
       }
     }
   }

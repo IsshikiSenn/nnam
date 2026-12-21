@@ -193,6 +193,7 @@ test "Android verification removes the temporary key on failure without touching
     "sdk/build-tools/36.0.0/apksigner": "#!/bin/sh\nexit 1\n",
     "scripts/android": r"""
       #!/bin/sh
+      test "$*" = "build --apk --quiet" || exit 1
       test -s "$ASUKA_KEYSTORE" || exit 1
       test -s folders/folders.asuka && test -s folders/android/build.gradle.kts && test -s folders/android/Storage.kt || exit 1
       echo simulated-build-failure >&2
@@ -209,6 +210,32 @@ test "Android verification removes the temporary key on failure without touching
   expect((try fs.readDir(repo.path("tmp"))).isEmpty())
   expect(try fs.readText(repo.path("asuka.toml")) == "original config")
   expect(try fs.readText(repo.path("dist/nnam.apk")) == "original apk")
+}
+
+test "Android QA builds for the first supported emulator ABI and falls back to all" {
+  let repo = sandbox()
+  defer { try? fs.removeAll(repo.root) }
+  try fs.mkdirAll(repo.path("scripts/lib"))
+  try repo.copyScript("lib/qa-device.sh")
+  let probe = r"""
+    set -euo pipefail
+    . scripts/lib/qa-device.sh
+    transport=5
+    adb=fake_adb
+    fake_adb() {
+      [[ "$*" == "-t 5 shell getprop ro.product.cpu.abilist" ]] || exit 2
+      if [[ "$ABIS" == error ]]; then return 1; fi
+      printf '%s\r\n' "$ABIS"
+    }
+    build_android_apk() { echo "build $*"; }
+    build_emulator_apk
+    """
+  for (list, expected) in ["arm64-v8a,armeabi-v7a": "arm64-v8a", "x86,x86_64,arm64-v8a": "x86_64",
+    "armeabi-v7a": "armeabi-v7a", "": "", "error": "", "x86,unknown": "", "arm64-v8a --debug": ""] {
+    let output = try await repo.run("bash", ["-c", probe], extras: ["ABIS": list])
+    let args = if expected.isEmpty() { "build" } else { "build --abi {expected}" }
+    expect(output.trim().lines().last() == args)
+  }
 }
 
 test "Android QA selects only the emulator and retains recovery data until effective settings match" {

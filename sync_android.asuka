@@ -160,7 +160,8 @@ store FolderSync(files: FolderIO, database: string) {
     }
     for (_, name) in uncertain { run.uncertain(name) }
     if current.count() == sources.count() && run.pending == 0 {
-      let pairs = try await oldAudio(db, entries: current, previous: previous, recursive: recursive)
+      let pairs = try await oldAudio(current, previous: previous, recursive: recursive,
+        lookup: digest => try await versionFor(db, digest: digest))
       for pair in pairs {
         if paused { return }
         if (try? await files.eligible(pair.old.media, pair.replacement.media)) == true {

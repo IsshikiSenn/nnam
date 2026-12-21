@@ -493,6 +493,6 @@ component SyncDetails(sync: FolderSync, busy: bool) {
     }
   }
   if sync.report.rows.count() > limit {
-    PhoneButton(syncText.more) { on press { limit += 30 } }
+    PhoneButton(phoneText.more) { on press { limit += 30 } }
   }
 }

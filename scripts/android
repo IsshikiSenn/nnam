@@ -1,5 +1,5 @@
 #!/bin/sh
-# Asuka 0.3.3's Android host reads this Gradle property for both builds.
+# Asuka's Android host reads this Gradle property for both builds.
 set -eu
 
 case "${1-}" in
