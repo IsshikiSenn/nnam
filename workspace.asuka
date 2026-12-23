@@ -118,7 +118,7 @@ component DesktopContent(flow: WorkspaceFlow, dragOver: bool) {
       }
 
       if let result = flow.page.batchResult() {
-        BatchReport(result.items)
+        BatchReport(result)
       }
     }
   }
@@ -401,28 +401,56 @@ component BatchProgressDetails(progress: BatchProgress) {
   }
 }
 
-component BatchReport(items: [NcmBatchResult]) {
+let batchPageSize = 30
+
+extend WorkspaceBatchResult {
+  fn canFilter() -> bool = items.count() > batchPageSize && failed > 0 && failed < items.count()
+
+  // Keep the original positions for duplicate inputs, even when filtering.
+  fn visibleIndices(failuresOnly: bool, limit: int) -> [int] {
+    if !failuresOnly { return 0..<min(items.count(), limit) }
+    return (0..<items.count()).lazy().filter(i => !items[i].outcome.succeeded()).take(limit).toArray()
+  }
+}
+
+component BatchReport(result: WorkspaceBatchResult) {
+  state failuresOnly(result) = false
+  state limit(result, failuresOnly) = batchPageSize
+  let indices = result.visibleIndices(failuresOnly, limit: limit)
+  let count = if failuresOnly { result.failed } else { result.items.count() }
   Column {
     gap: 16
-    for (index, item) in items.enumerated() key (index, item.input) {
-      Column {
-        gap: 4
-        Text(fs.base(item.input)) {
-          font: .headline
-          selectable: true
-          tooltip: item.input
-        }
-        match item.outcome {
-          .exported(result) => {
-            Text(exportFeedback(result).message) { selectable: true }
-            for (warningIndex, warning) in result.warnings.enumerated() key warningIndex {
-              Text(warning) { selectable: true }
-            }
-          }
-          .failed(reason) => Text("导出失败：{reason}") { selectable: true }
-          .needsReselection(reason) => Text(reason) { selectable: true }
+    if result.canFilter() {
+      WorkspaceButton(if failuresOnly { "查看全部" } else { "仅看失败" }) {
+        on press { failuresOnly = !failuresOnly }
+      }
+    }
+    for index in indices key (index, result.items[index].input) {
+      BatchReportRow(result.items[index])
+    }
+    if count > limit {
+      WorkspaceButton("显示更多") { on press { limit += batchPageSize } }
+    }
+  }
+}
+
+component BatchReportRow(item: NcmBatchResult) {
+  Column {
+    gap: 4
+    Text(fs.base(item.input)) {
+      font: .headline
+      selectable: true
+      tooltip: item.input
+    }
+    match item.outcome {
+      .exported(result) => {
+        Text(exportFeedback(result).message) { selectable: true }
+        for (warningIndex, warning) in result.warnings.enumerated() key warningIndex {
+          Text(warning) { selectable: true }
         }
       }
+      .failed(reason) => Text("导出失败：{reason}") { selectable: true }
+      .needsReselection(reason) => Text(reason) { selectable: true }
     }
   }
 }

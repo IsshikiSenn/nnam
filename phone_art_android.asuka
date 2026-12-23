@@ -1,7 +1,4 @@
-// The Android host lacks several of the desktop symbols. Draw small
-// outlines on the same 24 point grid, with semantics on the controls.
 enum PhoneGlyph {
-  wave
   folder
   plus
   layers
@@ -15,52 +12,35 @@ enum PhoneGlyph {
 }
 
 component PhoneIcon(icon: PhoneGlyph, ink: Color, size: float = 19) {
+  let name = match icon {
+    .folder => "folder"
+    .plus => "plus"
+    .layers => "square.stack"
+    .save => "square.and.arrow.down"
+    .refresh => "arrow.clockwise"
+    .back => "arrow.backward"
+    .tick => "checkmark"
+    .warning => "exclamationmark.circle"
+    .trash => "trash"
+    .settings => "slider.horizontal.3"
+  }
+  Symbol(name) {
+    color: ink
+    font: Font(size: size)
+    width: size
+    height: size
+    shrink: 0
+    a11yHidden: true
+  }
+}
+
+// Keep the same waveform on the app badge and the track preview.
+component PhoneWave(ink: Color, size: float) {
   Canvas(g => {
     g.scale(g.width / 24, g.height / 24)
-    let pen = StrokeStyle(width: 1.9, cap: .round, join: .round)
-    match icon {
-      .wave => {
-        for (i, n) in [3.0, 7.0, 10.0, 5.0, 2.0].enumerated() {
-          let x = 3.0 + float(i) * 4.5
-          g.stroke(g.path().move(x, 12 - n).line(x, 12 + n), ink, StrokeStyle(width: 2.6, cap: .round))
-        }
-      }
-      .folder => {
-        g.stroke(g.path().move(2, 18).line(2, 6).quad(2, 4, 4, 4).line(9, 4).line(12, 7)
-          .line(20, 7).quad(22, 7, 22, 9).line(22, 18).quad(22, 20, 20, 20)
-          .line(4, 20).quad(2, 20, 2, 18).close().move(2, 10).line(22, 10), ink, pen)
-      }
-      .plus => g.stroke(g.path().move(12, 4).line(12, 20).move(4, 12).line(20, 12), ink, pen)
-      .layers => {
-        g.stroke(g.path().move(2, 7.5).line(12, 2.5).line(22, 7.5).line(12, 12.5).close()
-          .move(2, 12).line(12, 17).line(22, 12).move(2, 16.5).line(12, 21.5).line(22, 16.5), ink, pen)
-      }
-      .save => {
-        g.stroke(g.path().move(12, 2).line(12, 15).move(6.5, 10).line(12, 15.5).line(17.5, 10)
-          .move(3, 15).line(3, 19).quad(3, 21, 5, 21).line(19, 21).quad(21, 21, 21, 19).line(21, 15), ink, pen)
-      }
-      .refresh => {
-        g.stroke(g.path().arc(12, 12, 8.5, 0.25, 5.55), ink, pen)
-        g.stroke(g.path().move(13, 7).line(19, 7).line(19, 1), ink, pen)
-      }
-      .back => g.stroke(g.path().move(11, 5).line(4, 12).line(11, 19).move(4, 12).line(21, 12), ink, pen)
-      .tick => g.stroke(g.path().move(4, 12).line(10, 18).line(20, 6), ink, pen)
-      .warning => {
-        g.stroke(g.path().arc(12, 12, 9.5, 0, 6.28319).close(), ink, pen)
-        g.stroke(g.path().move(12, 7).line(12, 13).move(12, 16.5).line(12, 16.6), ink, pen)
-      }
-      .trash => {
-        g.stroke(g.path().move(3, 6).line(21, 6).move(9, 6).line(9, 3).line(15, 3).line(15, 6)
-          .move(5, 6).line(6, 21).line(18, 21).line(19, 6).move(10, 10).line(10, 17)
-          .move(14, 10).line(14, 17), ink, pen)
-      }
-      .settings => {
-        g.stroke(g.path().move(3, 7).line(6, 7).move(12, 7).line(21, 7)
-          .move(3, 17).line(12, 17).move(18, 17).line(21, 17), ink, pen)
-        for x in [9.0, 15.0] {
-          g.stroke(g.path().arc(x, if x < 12 { 7.0 } else { 17.0 }, 3, 0, 6.28319).close(), ink, pen)
-        }
-      }
+    for (i, n) in [3.0, 7.0, 10.0, 5.0, 2.0].enumerated() {
+      let x = 3.0 + float(i) * 4.5
+      g.stroke(g.path().move(x, 12 - n).line(x, 12 + n), ink, StrokeStyle(width: 2.6, cap: .round))
     }
   }) { width: size; height: size; shrink: 0; a11yHidden: true }
 }

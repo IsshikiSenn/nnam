@@ -2,6 +2,61 @@ import platform/dialog
 import platform/fs
 import platform/random
 import std/encoding
+import ./converter.{NcmBatchResult, NcmExportResult}
+
+test "Desktop batch pages append 30 results at a time in selection order" {
+  var items: [NcmBatchResult] = []
+  for i in 1..61 {
+    let saved = NcmExportResult(destination: .file("/out/song-{i}.mp3"), warnings: [])
+    items.push(NcmBatchResult(input: "/in/song-{i}.ncm", outcome: .exported(saved)))
+  }
+  var flow = WorkspaceFlow()
+  flow.beginBatch(total: items.count())
+  flow.finishOperation(.batch(items: items, target: .folder("/out")))
+  let screen = mount(WorkspaceContent(flow, false), provide: WorkspaceTheme(dark: false))
+  screen.expect("批量导出完成，成功 61 个，失败 0 个")
+  screen.expectNo("仅看失败")
+  screen.expect("song-30.ncm")
+  screen.expectNo("song-31.ncm")
+  screen.tap("显示更多")
+  screen.expect("song-1.ncm")
+  screen.expect("song-31.ncm")
+  screen.expect("song-60.ncm")
+  screen.expectNo("song-61.ncm")
+  screen.tap("显示更多")
+  screen.expect("已导出 song-61.mp3")
+  screen.expectNo("显示更多")
+}
+
+test "Desktop batch pages filter failures without limiting retry or losing warnings" {
+  let saved = NcmExportResult(destination: .file("/out/first.mp3"), warnings: ["标签警告"])
+  var items = [NcmBatchResult(input: "first.ncm", outcome: .exported(saved))]
+  for i in 1..31 {
+    let name = if i == 31 { "failed-1.ncm" } else { "failed-{i}.ncm" }
+    items.push(NcmBatchResult(input: name, outcome: .failed("错误 {i}")))
+  }
+  var flow = WorkspaceFlow()
+  flow.beginBatch(total: items.count())
+  flow.finishOperation(.batch(items: items, target: .folder("/out")))
+  let screen = mount(WorkspaceContent(flow, false), provide: WorkspaceTheme(dark: false))
+  screen.tap("显示更多")
+  screen.expect("导出失败：错误 31")
+  screen.tap("仅看失败")
+  screen.expect("批量导出完成，成功 1 个，失败 31 个")
+  screen.expectNo("标签警告")
+  screen.expect("导出失败：错误 30")
+  screen.expectNo("导出失败：错误 31")
+  screen.tap("显示更多")
+  expect(screen.texts().count(text => text == "failed-1.ncm") == 2)
+  screen.expectNo("显示更多")
+  screen.tap("查看全部")
+  screen.expect("标签警告")
+  screen.expectNo("导出失败：错误 30")
+  screen.expect("显示更多")
+  let retry = flow.beginBatchRetry() else { throw Error("Expected a retry") }
+  expect(retry.paths.count() == 31)
+  expect(retry.paths[0] == "failed-1.ncm" && retry.paths[30] == "failed-1.ncm")
+}
 
 test "The import prompt changes while a drag is over the workspace" {
   let idle = mount(WorkspaceContent(WorkspaceFlow(), false), provide: WorkspaceTheme(dark: false))
@@ -52,6 +107,8 @@ test "Batch export UI retries only failed items and preserves the selected track
   ])
   app.expectNo("正在批量导出")
   app.expect("批量导出完成，成功 1 个，失败 2 个")
+  app.expectNo("仅看失败")
+  app.expectNo("显示更多")
   app.expect("请查看失败原因，处理后可重试失败项。")
   app.expect("已导出 good.mp3")
   app.expect("源文件未提供歌曲信息")

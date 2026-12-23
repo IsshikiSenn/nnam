@@ -54,6 +54,8 @@ asuka test -t mac --json --no-cache --run 'Batch export UI'
 asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 ```
 
+用 `asuka test -t mac --run 'Desktop batch pages'` 检查桌面批量结果的第 31 条和第 61 条、筛选切换时的显示数量、重复路径、标签警告和未展开条目的重试。用 `asuka test -t mac --run 'Batch export UI'` 核对小批次不显示筛选和展开按钮，以及重试后的文件与汇总。
+
 在 macOS 运行 `asuka test --gui -t mac` 会启动原生应用，执行 [`flows/import.flow`](../flows/import.flow)，确认初始导入说明可见且文件选择和批量导出按钮可用。
 
 修改界面时，可用 `asuka dev -t mac` 检查工作区。将窗口缩到 320 点宽，分别查看导入、曲目和批量结果，确认底部按钮换行后仍可操作，长文件名和反馈可滚动查看。用 Tab 检查底部按钮的焦点轮廓，用空格、回车和文件菜单验证操作，拖入 NCM 文件确认导入区高亮和提示。在系统浅色、深色和减少动态效果设置下分别检查工作区。
@@ -75,7 +77,7 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 ### Asuka 平台差异
 
 - 默认 `asuka test` 以 iOS 为目标。带 `_android_test.asuka` 和 `_desktop_test.asuka` 后缀的用例需要对应目标。Asuka 按包运行测试。
-- 0.3.4 仍会检查 `@target` 分支内引用的名字。在平台专用文件里提供同名入口，例如 [Android](../music_android.asuka) 和[桌面](../music_desktop.asuka) 的 `exportBindings()`。
+- 0.3.5 仍会检查 `@target` 分支内引用的名字。在平台专用文件里提供同名入口，例如 [Android](../music_android.asuka) 和[桌面](../music_desktop.asuka) 的 `exportBindings()`。
 - worker 方法内部不能等待异步平台调用。让 worker 完成本地写入，由外层异步函数等待系统保存，见 [`exportMusic`](../converter/music_export.asuka)。
 - Android 文件选择器返回缓存副本，系统「打开方式」可能指向原件。只清理能确认属于本次选择的副本。
 - Android 不支持 `dialog.save` 和 `dialog.chooseFolder`。`dialog.fake()` 可以模拟两者成功，因此测试还需断言没有请求这些对话框。
@@ -106,7 +108,7 @@ asuka test -t mac --json --no-cache --run 'Single export offers recovery'
 
 ### Android 工作区验收
 
-在浅色和深色下分别查看首页、同步设置、详情、单曲预览和批量结果。以 320 dp 宽度和横屏核对长文件名换行、按钮可达性和滚动。用 Tab 检查焦点，用空格切换自动同步。开启减少动态效果后不应有按压缩放。打开同步详情后，返回键应先收起详情。离开曲目页时，检查系统打开的源文件仍在。
+在浅色和深色下分别查看首页、同步设置、详情、单曲预览和批量结果。以 320 dp 宽度和横屏核对长文件名换行、按钮可达性和滚动。检查批量导出的叠层图标、路径旁的文件夹图标、同步设置和删除按钮图标是否可见、对齐，确认顶部波形和唱片插图保持原样。用 Tab 检查焦点，用空格切换自动同步。开启减少动态效果后不应有按压缩放。打开同步详情后，返回键应先收起详情。离开曲目页时，检查系统打开的源文件仍在。
 
 用 `asuka test -t android --run 'Android phone preview'` 检查选择器副本回收与系统原件保留。用 `asuka test -t android --run 'Folder sync asks'` 验证快速切换详情、设置和返回时不会重复扫描。清理旧版时还要在设备上分别检查取消和确认的结果。
 

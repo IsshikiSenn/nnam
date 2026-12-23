@@ -19,10 +19,10 @@ nnam is an independent third-party tool with no affiliation with NetEase Cloud M
 
 ## Quick start
 
-Running from source on macOS with Apple silicon requires Asuka 0.3.4 and the Xcode Command Line Tools. Install the command-line tools with `xcode-select --install`. Download or clone this repository, then run the following commands from its root.
+Running from source on macOS with Apple silicon requires Asuka 0.3.5 and the Xcode Command Line Tools. Install the command-line tools with `xcode-select --install`. Download or clone this repository, then run the following commands from its root.
 
 ```sh
-curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.4 sh
+curl -fsSL https://asuka.egoist.dev/install.sh | ASUKA_VERSION=0.3.5 sh
 asuka dev
 ```
 
@@ -55,7 +55,8 @@ The home screen shows counts for new, updated, skipped and failed files. A repla
 
   <img src="assets/screenshots/track.png" alt="Example track details showing the title, artist, album, embedded cover status, and Export FLAC button" width="600">
 
-- **Batch export.** Click **批量导出…** (Batch Export, ⌘B) or drag in multiple `.ncm` files, then choose a destination folder. The progress panel shows the processed, successful, and failed counts, along with the files currently being processed. Failed files count toward the processed total, and exports with tag warnings count as successful. Results appear in selection order. If a filename is already taken, nnam tries suffixes such as ` (2)` and ` (3)`. When a batch has failures, click **重试失败项** (Retry Failed Items) to retry them in the original folder. Progress counts only the current retry, then the original results and totals update without re-exporting successful files.
+- **Batch export.** Click **批量导出…** (Batch Export, ⌘B) or drag in multiple `.ncm` files, then choose a destination folder. The progress panel shows the processed, successful, and failed counts, along with the files currently being processed. Failed files count toward the processed total, and exports with tag warnings count as successful. Results appear in selection order. If a filename is already taken, nnam tries suffixes such as ` (2)` and ` (3)`.
+- **Review and retry.** Results appear 30 at a time. Click **显示更多** (Show More) to expand the list. For batches over 30 with both successes and failures, switch between **仅看失败** (Failures Only) and **查看全部** (Show All). Each switch resets the list to its first 30 entries. **重试失败项** (Retry Failed Items) retries eligible files in the original folder, including those you haven't expanded. Progress counts only the current retry, then the original results and totals update without re-exporting successful files.
 
   <img src="assets/screenshots/batch.png" alt="Dark-mode batch results showing a successful export, an export with a missing metadata warning, and a failed file" width="600">
 

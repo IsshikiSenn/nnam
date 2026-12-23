@@ -63,7 +63,7 @@ component PhoneWorkspace(flow: WorkspaceFlow) {
             background: theme.foreground
             align: .center
             justify: .center
-            PhoneIcon(.wave, theme.background, size: 22)
+            PhoneWave(theme.background, size: 22)
           }
           Text(phoneText.brand) { color: theme.foreground; font: Font(size: 24).medium() }
           View { grow: 1 }
@@ -261,7 +261,7 @@ component PhoneTrack(input: NcmSummary) {
           background: theme.secondary
           align: .center
           justify: .center
-          PhoneIcon(.wave, theme.foreground, size: 26)
+          PhoneWave(theme.foreground, size: 26)
         }
       }
       Column {
@@ -331,17 +331,11 @@ component PhoneProgress(progress: BatchProgress) {
   }
 }
 
-let batchPageSize = 30
-
 component PhoneResult(result: WorkspaceBatchResult) {
   state failuresOnly(result) = false
   state limit(result, failuresOnly) = batchPageSize
-  let total = result.items.count()
-  let count = if failuresOnly { result.failed } else { total }
-  // Keep the original position even when the same input appears more than once.
-  let indices = if failuresOnly {
-    (0..<total).lazy().filter(i => !result.items[i].outcome.succeeded()).take(limit).toArray()
-  } else { 0..<min(total, limit) }
+  let indices = result.visibleIndices(failuresOnly, limit: limit)
+  let count = if failuresOnly { result.failed } else { result.items.count() }
   Column {
     gap: 16
     Text(phoneText.results) { style: phoneTitle }
@@ -349,7 +343,7 @@ component PhoneResult(result: WorkspaceBatchResult) {
     for (index, text) in result.summary.details.enumerated() key index {
       Text(text) { style: phoneNote }
     }
-    if total > batchPageSize && result.failed > 0 && result.failed < total {
+    if result.canFilter() {
       PhoneButton(if failuresOnly { phoneText.showAll } else { phoneText.failuresOnly }) {
         on press { failuresOnly = !failuresOnly }
       }
